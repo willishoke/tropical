@@ -51,11 +51,12 @@ web/
   worker/              Render-ahead thread
     render_ahead.ts      RenderAhead: the kernel, the splice, the lookahead (no Worker API; tested in virtual time)
     renderer.ts          the Worker shell around it
-    curve.ts             one cycle of an output channel via renderAt, from its clock's phase 0 (raw or anchored), for the page's curve display
+    curve.ts             one cycle of an output channel via renderAt, from its clock's phase 0 (raw or anchored), glides at their targets, for the page's curve display
   worklet/             Audio thread
     processor.ts         AudioWorkletProcessor: copies queued chunks out; underrun concealment
   site/                Browser UI
-    app.ts               patch picker, play/stop, knobs, the curve canvas, fetch .wasm + manifest
+    app.ts               the page: intro, patch list (featured first), play/stop, knobs, the curves with drag handles
+    controls.ts          KnobBank (the one knob write path), handle placement on a spline, plot ↔ value (no DOM; tested)
     index.html
 ```
 
@@ -176,6 +177,17 @@ displays follow the anchored clocks by reading the `#phase` companion
 param or a discipline the player cannot write. Writes are messages, so the
 demo still needs no COOP/COEP and deploys as plain static files.
 
+**The page.** A `manifest.json` entry's `description` is a sentence or two
+in plain language; `details`, the implementation, is shown collapsed under
+"How it works". `featured: true` puts a patch in the row of buttons at the
+top; the rest are under "More" (they still build and are still gated:
+tests read the manifest by slug). `build_patches.ts` copies both into
+`index.json`, with `wasmBytes`, the module's size, which the page shows.
+The page's intro text is a draft for the owner to rewrite. Switching
+patches while playing loads the new one into the running host; the URL
+hash names the patch. An inline icon in `index.html` keeps the browser
+from asking for `/favicon.ico`.
+
 ## Linear-memory layout
 
 The kernel takes one pointer per input and one for the output; everything
@@ -281,7 +293,7 @@ the playhead: the last report advanced by the time since.
 | `{type:'param', name, value}` | host → renderer | write at the next splice |
 | `{type:'fadeIn'}` / `{type:'fadeOut'}` | host → renderer | envelope from the next splice |
 | `{type:'display', displays, points, generation}` | host → renderer | draw one cycle of each listed channel; `[]` stops |
-| `{type:'curve', generation, index, cycle, tau0, freq, data}` | renderer → host | display `index`'s points over clock cycle `cycle`, from clock word `tau0`; the host drops a curve of an older generation |
+| `{type:'curve', generation, index, layer, cycle, tau0, freq, data}` | renderer → host | display `index`'s points over clock cycle `cycle`, from clock word `tau0`; `layer` is `base` for the display's reference curve, else `curve`; the host drops a curve of an older generation |
 | `{type:'chunk', epoch, start, data}` | renderer → worklet | planar f32 frames from `start`; a newer epoch overwrites the frames it covers, an older one is dropped |
 | `{type:'playhead', frame}` | worklet → renderer | the next frame the worklet will play, every 4 quanta |
 | `{type:'mute'}` | host → worklet | a short local fade before the host closes the context |
@@ -299,15 +311,51 @@ param. The page sends the list to the renderer (`{type:'display'}`), which
 evaluates each curve with `renderAt` at 512 τ values (`worker/curve.ts`)
 under the newest spliced param inputs, and posts the points back
 (`{type:'curve'}`). For a raw or anchored knob that is its newest value.
-A glided knob is a ramp of τ that starts at its newest splice, and the
-part of the curve's cycle (the one containing the playhead) before that
-splice, all of it for a cycle shorter than the knob margin, is where the
-ramp clamps to its start: there the curve draws the value the knob had at
-the splice, not its target, and it shows the target only once the
-playhead is past the ramp. During a drag, a short cycle's curve trails the
-knob by the margin. Drawing the target needs the display to evaluate the
-glided params at their ends; not built. The page only draws them. `build_patches.ts` fails the
-build on a display whose channel or param the kernel does not have.
+
+**Targets, not ramps.** A glided knob is a ramp of τ that starts at its
+newest splice, and the curve's cycle (the one containing the playhead) lies
+before that splice, where the ramp clamps to its start: evaluated as is,
+the curve would draw the value at the splice and trail a drag by the
+margin. So `displayCurve` evaluates every glide at its end: for the
+evaluation each glide's start companion `#v0` takes its target `#v1`
+(`glideTargets`), which makes the ramp `v1` exactly at every τ, and
+`withParams` puts every value back afterwards in reverse order, also when
+the evaluation throws (the same write-and-restore as the hold, below). The
+renderer is one thread and the evaluation is one synchronous call, so no
+chunk is ever rendered under the temporary values. The curve is then the
+kernel at rest at the knobs' newest values, bit for bit
+(`spline_handles.test.ts`), which is what the sound reaches 30 ms after the
+splice.
+
+**Reference curve.** A display may declare `base`, raw f64 params and
+values (`{"morph": 0, "pd": 0, "pm": 0}`): the renderer also evaluates the
+cycle with those set, by the same write-and-restore, and posts it as layer
+`base`. `spline-mod` uses it for the shape its control points make with
+every route off, drawn dashed under the modulated wave.
+
+**Drag handles** (`site/controls.ts`, drawn by `app.ts`). A display may
+declare `controls: {basis, params, clip?, modulated?, range?}`: the
+spline's control points, each a knob. The page draws a handle per point
+and a drag sets that knob through `KnobBank.set`, the one path the sliders
+also use (it posts `{type:'param'}`), so a drag is a glided, spliced write
+like any slider move. The handles come from the knob values, never from
+the curve; the kernel stays the source of the curve. Placement follows
+`design/spline.md`: segment `i` reads `c[i−1] … c[i+2]`, so at knot `i`
+(phase `i/K`) Catmull-Rom is `c[i]` and the B-spline
+`(c[i−1] + 4c[i] + c[i+1]) / 6`; point `i` sits at phase `i/K`, on the
+curve for `catmull-rom` and as a vertex of a control polygon for
+`b-spline`. Read through a `PhaseClip` of width `clip`, it sits at
+`clip·i/K`. Point 0 is drawn again at the end of the spline's cycle. For a
+`modulated` spline the handles are the knobs' base values (`spline-mod`'s
+morph route moves `c1 c3 c5 c7` around them), on the `base` curve, not on
+the drawn one. `range` is the plot's least half-height; the vertical scale
+holds still while a handle is dragged. The build checks that each point and
+the clip are knobs, but not that they are the displayed spline's inputs or
+that `basis` and `clip` match how the channel reads them. Sliders for the
+control points sit in a collapsed section; the other knobs stay up front.
+
+The page only draws curves. `build_patches.ts` fails the build on a display
+whose channel or param the kernel does not have.
 
 - **Which cycle.** The clock is read by the stdlib phasor law, the one the
   anchor discipline also uses: `inc = trunc(f·2³²/rate)`, phase
@@ -342,8 +390,8 @@ build on a display whose channel or param the kernel does not have.
 - **When.** The playhead estimate is the worklet's next frame, from its last
   report advanced by the time since. Raw and anchored knob values are the
   newest spliced, so the picture leads what is heard by the knob margin plus
-  the device latency; a glided knob draws its value at the newest splice
-  (above).
+  the device latency; a glided knob is drawn at its target, which the sound
+  reaches one ramp (30 ms) after that (above).
 - **What a tap shows.** `spline-voice` taps the wave and the envelope, and
   `spline-tremolo` the wave at audio rate and the same wave at LFO rate;
   each curve depends only on its own clock, so one cycle of it is the shape
@@ -398,8 +446,8 @@ build on a display whose channel or param the kernel does not have.
   one curve): negligible for the spline patches. It is not counted in
   `controlBudget`: the spline patches' curves cost about 40 µs each (about
   0.3% of a core for two at 30 rounds a second); `spline-mod`'s three cost
-  50–60 µs each here and 61–115 µs on CI, so 0.5–1% of a core at 30 rounds
-  a second; a patch as heavy as
+  50–60 µs each here and 61–115 µs on CI, plus its wave's reference curve
+  (`base`), a fourth, so about 0.7–1.4% of a core at 30 rounds a second; a patch as heavy as
   `spectral-filter-fm` (about 560 µs a
   curve) declares no display.
 
@@ -506,12 +554,38 @@ compare the kernel's output against the JIT (`WasmKernel.render` vs
   kernel's rate.
 - `runtime_params.test.ts` — `ParamWriter`: an anchored re-pitch ten hours in
   is continuous and plays the new pitch (a raw one jumps); companions and
-  unimplemented disciplines are refused. A glided control point ~265 days in
-  plays the same sample at its write frame, ramps with no step beyond the
-  wave's own, and is the raw kernel at the ramp's end from `dur` on; a
-  write that interrupts a ramp departs from the ramp's value at its frame
-  (the companions pinned to the closed form); malformed glides are refused
-  by the writer, and invalid patch-bay placements by the compile.
+  unimplemented disciplines are refused. Glide: a patch whose output is the
+  glided value itself (`VCA{audio: 1, cv: c3}`) takes 600 writes at 5, 30
+  and 250 ms ramps from about 2⁴⁰ in, most of them mid-ramp and a quarter
+  on the previous write's frame; the sample at each write's frame is the
+  same before and after the write, bit for bit, and each ramp ends at its
+  target within 4 ulps. That is the exactness evidence: it checks the
+  writer against the kernel's own ramp, not against the writer's formula.
+  Also: a glided control point at rest equals the raw kernel, and from
+  `dur` after a write it is the raw kernel at the ramp's end (not before);
+  a write that interrupts a ramp departs from the ramp's value at its frame
+  (the companions pinned to the closed form); a glided param read where an
+  integer is expected is refused by the compile, naming the param and the
+  input (not the ramp's own literal); malformed glides are refused by the
+  writer, and invalid patch-bay placements by the compile.
+- `spline_handles.test.ts` — the page's drag handles and the display's glide
+  targets, on the shipped spline patches. Placement: on `spline-voice`,
+  after moving every point and the width ten hours in, the Catmull-Rom wave
+  at each knot `i/K` (drawn through `displayCurve` at K points) is its
+  handle's value, and the B-spline envelope at knot `w·i/K` is
+  `(c[i−1] + 4c[i] + c[i+1]) / 6`, not the handle (a control polygon), and
+  holds past the width; on `spline-mod` the reference curve (`base`, its
+  routes at 0) passes through the handles and the heard wave does not. A
+  drag: a handle picked on a plot and dragged is `KnobBank.set`, posted to
+  `RenderAhead.setParam` and spliced as a glide, and the curve then passes
+  through the handle at its new value. Targets: right after a write of
+  `c3` and `width`, with the drawn cycle before the ramp's start or
+  mid-ramp, both curves are the kernel at rest at the targets bit for bit
+  (without the target logic the knot reads the old value); every param is
+  restored bit for bit after a display and the audio after it is the
+  audio without it; on a throw from `renderAt` everything is restored
+  (inside, `#v0` held the target). Removing the target logic fails four of
+  these, removing the restore four.
 - `param_dispatch_conformance.test.ts` (also) — a glide on `spline-voice`
   and a write interrupting it, through the engine's C++ dispatch and through
   `ParamWriter` on the wasm kernel: identical companions bit for bit, and

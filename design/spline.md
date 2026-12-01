@@ -172,7 +172,9 @@ partial family with complex weights: `design/spline-spectrum.md`
   onset and a flat finish). Every spline is now periodic, so an envelope
   starts and ends at the same value with the same slope.
 - Sample playback, table ports.
-- Editors.
+- Editors. The web player drags a spline's control points on its drawn
+  curve (`web/CLAUDE.md`, "Drag handles"): one knob per point, vertical
+  only; nothing adds, removes or moves a knot in phase.
 - A playground node kind. Playground port tables are static per kind
   (`Playground/VocabularyMetadata.lean`), so a node whose knob count is the
   structural `K` does not fit, and no playground node emits a phase signal
