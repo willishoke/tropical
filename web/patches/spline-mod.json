@@ -12,42 +12,58 @@
    {
     "op": "paramDecl",
     "name": "c0",
-    "value": 0
+    "value": 0,
+    "discipline": "glide",
+    "glide_dur_sec": 0.03
    },
    {
     "op": "paramDecl",
     "name": "c1",
-    "value": 0.9
+    "value": 0.9,
+    "discipline": "glide",
+    "glide_dur_sec": 0.03
    },
    {
     "op": "paramDecl",
     "name": "c2",
-    "value": 0.3
+    "value": 0.3,
+    "discipline": "glide",
+    "glide_dur_sec": 0.03
    },
    {
     "op": "paramDecl",
     "name": "c3",
-    "value": 0.7
+    "value": 0.7,
+    "discipline": "glide",
+    "glide_dur_sec": 0.03
    },
    {
     "op": "paramDecl",
     "name": "c4",
-    "value": 0
+    "value": 0,
+    "discipline": "glide",
+    "glide_dur_sec": 0.03
    },
    {
     "op": "paramDecl",
     "name": "c5",
-    "value": -0.7
+    "value": -0.7,
+    "discipline": "glide",
+    "glide_dur_sec": 0.03
    },
    {
     "op": "paramDecl",
     "name": "c6",
-    "value": -0.3
+    "value": -0.3,
+    "discipline": "glide",
+    "glide_dur_sec": 0.03
    },
    {
     "op": "paramDecl",
     "name": "c7",
-    "value": -0.9
+    "value": -0.9,
+    "discipline": "glide",
+    "glide_dur_sec": 0.03
    },
    {
     "op": "paramDecl",
@@ -87,7 +103,9 @@
    {
     "op": "paramDecl",
     "name": "level",
-    "value": 0.25
+    "value": 0.25,
+    "discipline": "glide",
+    "glide_dur_sec": 0.03
    },
    {
     "op": "paramDecl",

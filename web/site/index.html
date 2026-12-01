@@ -113,9 +113,11 @@
       parameter behind it, and the next curve is the kernel again.</p>
     <p>Because the output depends only on τ, any moment can be computed in any
       order. The player renders ahead, and when a knob moves it renders again
-      from the exact sample where the change lands; on the spline patches a
-      frequency keeps its phase and other values ramp over 30 ms, so a move
-      does not click. The same compiled plan runs on an LLVM JIT and on Metal
+      from the exact sample where the change lands. On the three spline
+      patches a control point ramps to its new value over 30 ms, so dragging
+      one does not click; on Spline Voice and Spline Tremolo a change of
+      frequency also keeps its phase (Spline Mod's frequency knobs still
+      jump). The same compiled plan runs on an LLVM JIT and on Metal
       too, and the tests hold this WebAssembly to the JIT sample for
       sample.</p>
     <p class="links"><a href="https://github.com/willishoke/tropical">Source on GitHub</a></p>
