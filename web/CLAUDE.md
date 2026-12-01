@@ -171,7 +171,15 @@ current phase: a 60-per-second burst of random control-point writes on
 `spline-voice` steps 5.3× the patch's own largest step raw, and 0.64×
 glided (`render_ahead.test.ts`). A glide costs the kernel its τ-invariance
 for that param (the spline's control points are re-read per sample), about
-2× the raw kernel's render cost: still about 0.2% of real time. Their
+2× the raw kernel's render cost: still about 0.2% of real time.
+`spline-mod` glides its control points `c0…c7` and `level` the same way
+(30 ms; its LFO's morph route reads the glided value through an `add`,
+which a glide allows). Its other knobs are raw: the compiler refuses an
+anchor on its frequency knobs (`pitch`, `ratio`, `lfo`, `rate`: the LFO
+and pulse clocks read the hold `select`, not τ, and `pitch` also feeds
+`pitch · ratio`), so moving one clicks by `Δinc·τ`; `morph`, `pd` and `pm`
+stay raw f64 because the display's `base` sets them; `width` steps by its
+own change. Their
 displays follow the anchored clocks by reading the `#phase` companion
 ("The curve display", below). `build_patches.ts` fails the build on a knob that names no
 param or a discipline the player cannot write. Writes are messages, so the
@@ -324,21 +332,30 @@ the evaluation throws (the same write-and-restore as the hold, below). The
 renderer is one thread and the evaluation is one synchronous call, so no
 chunk is ever rendered under the temporary values. The curve is then the
 kernel at rest at the knobs' newest values, bit for bit
-(`spline_handles.test.ts`), which is what the sound reaches 30 ms after the
-splice.
+(`spline_handles.test.ts`); the sound reaches those values one ramp
+(`glide_dur_sec`) after the splice, to within an ulp (the ramp ends at
+`v0 + (v1 − v0)`, host-param-dispatch.md, `glide`).
 
 **Reference curve.** A display may declare `base`, raw f64 params and
 values (`{"morph": 0, "pd": 0, "pm": 0}`): the renderer also evaluates the
 cycle with those set, by the same write-and-restore, and posts it as layer
-`base`. `spline-mod` uses it for the shape its control points make with
+`base`. The display's clock is read under the same values, so an override
+of its own `freqParam` moves the clock with it; `build_patches.ts` refuses
+a companion name (`#…`), a glided or non-f64 param, and the hold. `spline-mod` uses it for the shape its control points make with
 every route off, drawn dashed under the modulated wave.
 
 **Drag handles** (`site/controls.ts`, drawn by `app.ts`). A display may
 declare `controls: {basis, params, clip?, modulated?, range?}`: the
 spline's control points, each a knob. The page draws a handle per point
 and a drag sets that knob through `KnobBank.set`, the one path the sliders
-also use (it posts `{type:'param'}`), so a drag is a glided, spliced write
-like any slider move. The handles come from the knob values, never from
+also use (it posts `{type:'param'}`), so a drag is a spliced write under
+the param's discipline like any slider move; every shipped control point
+glides (30 ms), `spline-mod`'s included. A drag (`HandleDrag`) writes
+nothing when grabbed: the value moves by the pointer's travel from the
+grab, so a tap a few pixels off a dot changes nothing. It writes at most
+once per animation frame while the pointer moves, writes the last move on
+release (a flick lands), drops it on a cancel, and keeps the bank, param
+and plot of the grab. The handles come from the knob values, never from
 the curve; the kernel stays the source of the curve. Placement follows
 `design/spline.md`: segment `i` reads `c[i−1] … c[i+2]`, so at knot `i`
 (phase `i/K`) Catmull-Rom is `c[i]` and the B-spline
@@ -391,7 +408,7 @@ whose channel or param the kernel does not have.
   report advanced by the time since. Raw and anchored knob values are the
   newest spliced, so the picture leads what is heard by the knob margin plus
   the device latency; a glided knob is drawn at its target, which the sound
-  reaches one ramp (30 ms) after that (above).
+  reaches one ramp (`glide_dur_sec`) after that, to within an ulp (above).
 - **What a tap shows.** `spline-voice` taps the wave and the envelope, and
   `spline-tremolo` the wave at audio rate and the same wave at LFO rate;
   each curve depends only on its own clock, so one cycle of it is the shape
@@ -530,7 +547,9 @@ compare the kernel's output against the JIT (`WasmKernel.render` vs
   `displayCurve`, is the model with the LFO and the envelope frozen at τ₀;
   `hold_tau` is restored after it (also when `renderAt` throws), leaving
   `render` a fresh kernel's; a negative word (an anchored offset before
-  τ = 0) is held, not swept; `holdWord` refuses a word it cannot hold.
+  τ = 0) is held, not swept; `holdWord` refuses a word it cannot hold. The
+  control points and `level` are glided; the model reads each at its
+  target `#v1`, which the ramp equals at rest.
 - `render_at.test.ts` — `renderAt` on a two-channel kernel: one period of
   two spline oscillators (Catmull-Rom, K = 12; B-spline, K = 5) at 1000
   fractional-frame τ values equals the f64 reference spline at each τ's
@@ -576,16 +595,24 @@ compare the kernel's output against the JIT (`WasmKernel.render` vs
   `(c[i−1] + 4c[i] + c[i+1]) / 6`, not the handle (a control polygon), and
   holds past the width; on `spline-mod` the reference curve (`base`, its
   routes at 0) passes through the handles and the heard wave does not. A
-  drag: a handle picked on a plot and dragged is `KnobBank.set`, posted to
-  `RenderAhead.setParam` and spliced as a glide, and the curve then passes
-  through the handle at its new value. Targets: right after a write of
+  drag, on `spline-voice` and on `spline-mod`: a handle picked on a plot,
+  grabbed and moved (`HandleDrag`) is `KnobBank.set`, posted to
+  `RenderAhead.setParam` and spliced as a glide (every control point and
+  `level` declares one), and the curve then passes through the handle at
+  its new value. `HandleDrag` on its own: a grab and a motionless release
+  write nothing (a grab 20 px off the dot included); a move writes on
+  flush by the travel from the grab; a flick's last move lands on release;
+  nothing writes after release; cancel drops what is pending; the value is
+  clamped to the knob and written to the bank of the grab. An override
+  that names the display's clock param moves the clock and is put back.
+  Targets: right after a write of
   `c3` and `width`, with the drawn cycle before the ramp's start or
   mid-ramp, both curves are the kernel at rest at the targets bit for bit
   (without the target logic the knot reads the old value); every param is
   restored bit for bit after a display and the audio after it is the
   audio without it; on a throw from `renderAt` everything is restored
-  (inside, `#v0` held the target). Removing the target logic fails four of
-  these, removing the restore four.
+  (inside, `#v0` held the target). Removing the target logic fails five of
+  these, removing the restore five.
 - `param_dispatch_conformance.test.ts` (also) — a glide on `spline-voice`
   and a write interrupting it, through the engine's C++ dispatch and through
   `ParamWriter` on the wasm kernel: identical companions bit for bit, and
