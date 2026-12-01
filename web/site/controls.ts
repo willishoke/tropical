@@ -82,6 +82,54 @@ export function dragValue(p: Plot, knob: Knob, y: number): number {
   return Math.min(Math.max(v, knob.min), knob.max)
 }
 
+/** One drag of one handle. Grabbing does not write: the value moves by
+ *  the pointer's travel from where it grabbed (`offset`), so a tap that
+ *  lands a few pixels off the dot changes nothing. `move` only records the
+ *  value under the pointer; `flush` writes it (the page calls it once per
+ *  animation frame); `end` (pointer up) writes the last one, so a flick
+ *  lands where it stopped; `cancel` (pointer cancelled) drops it. The bank,
+ *  the param and the plot are the ones at the grab, so a write after a
+ *  patch switch goes to the bank it was grabbed in, and nothing writes
+ *  after `end` or `cancel`. */
+export class HandleDrag {
+  private pending: number | null = null
+  private finished = false
+  private readonly offset: number
+  private readonly knob: Knob
+
+  constructor(readonly bank: KnobBank, readonly param: string, private readonly plot: Plot, y0: number,
+      private readonly source?: unknown) {
+    const knob = bank.knob(param)
+    if (!knob) throw new RangeError(`no knob '${param}'`)
+    this.knob = knob
+    this.offset = bank.get(param) - plotValue(plot, y0)
+  }
+
+  get active(): boolean { return !this.finished }
+
+  /** The pointer is at height `y`: the value it sets, clamped to the knob,
+   *  kept until the next `flush`. */
+  move(y: number): number {
+    const v = Math.min(Math.max(plotValue(this.plot, y) + this.offset, this.knob.min), this.knob.max)
+    if (!this.finished) this.pending = v
+    return v
+  }
+
+  /** Write the value the last `move` recorded, if it has not been. */
+  flush(): void {
+    if (this.finished || this.pending === null) return
+    const v = this.pending
+    this.pending = null
+    this.bank.set(this.param, v, this.source)
+  }
+
+  /** The pointer is released: its last value lands, then nothing more. */
+  end(): void { this.flush(); this.finished = true }
+
+  /** The pointer is cancelled: drop what is pending (what was written stays). */
+  cancel(): void { this.pending = null; this.finished = true }
+}
+
 /** One patch's knob values and the single path that writes them. `send`
  *  posts a write (a `param:` name and value) to the renderer; listeners
  *  (the page's views) hear every change, with `source` saying which view

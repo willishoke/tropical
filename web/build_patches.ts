@@ -158,6 +158,10 @@ for (const { slug, title, description, details, featured, knobs, audio: declared
     // (`displayCurve`'s overrides): a glided param has no input of its own,
     // and the hold is the display's.
     for (const [name, value] of Object.entries(display.base ?? {})) {
+      // A companion (an anchor's `#phase`, a glide's `#v0`…) is moved by its
+      // owner's discipline; the reference curve sets params, not companions.
+      if (name.includes('#'))
+        throw new Error(`${slug}: display base '${name}' is a discipline companion; a base sets params only`)
       const port = kernelType.inputs.find((p) => p.name === `param:${name}`)
       if (!port || port.elem !== 'f64' || (port.discipline?.discipline ?? 'raw') !== 'raw' || name === display.hold)
         throw new Error(`${slug}: display base '${name}' must name a raw f64 param of the kernel other than the hold`)

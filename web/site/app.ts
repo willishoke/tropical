@@ -16,7 +16,7 @@ import {
   kernelFrames, kernelOutputChannelCount, kernelParams, controlPort, type KernelManifest,
 } from '../runtime/index.js'
 import {
-  KnobBank, controlHandles, pickHandle, dragValue, plotX, plotY, type Knob, type Handle, type Plot,
+  KnobBank, HandleDrag, controlHandles, pickHandle, plotX, plotY, type Knob, type Handle, type Plot,
 } from './controls.js'
 
 type ManifestEntry = {
@@ -83,7 +83,10 @@ function patchState(p: ManifestEntry): Promise<PatchState> {
   let s = states.get(p.slug)
   if (!s) {
     s = fetch(`./${p.manifestPath}`)
-      .then((r) => r.json() as Promise<KernelManifest>)
+      .then((r) => {
+        if (!r.ok) throw new Error(`${p.manifestPath}: HTTP ${r.status}`)
+        return r.json() as Promise<KernelManifest>
+      })
       .then((kernel) => ({
         kernel,
         // A glided param has no input of its own: its default is its target
@@ -117,7 +120,7 @@ const fmtValue = (v: number, unit?: string): string => {
 }
 
 /** The params a display drags (its control points), which get their
- *  sliders under "All parameters" rather than up front. */
+ *  sliders under "Control points as sliders" rather than up front. */
 const pointParams = (p: ManifestEntry): Set<string> =>
   new Set((p.displays ?? []).flatMap((d) => d.controls?.params ?? []))
 
@@ -178,7 +181,9 @@ type View = {
   scale: number
   /** The plot as last drawn, which a drag reads. */
   plot: Plot | null
-  drag: { param: string; pointerId: number } | null
+  /** The handle being dragged, by which pointer, and whether a write is
+   *  queued for the next animation frame. */
+  drag: { d: HandleDrag; pointerId: number; queued: boolean } | null
   hover: Handle | null
 }
 let views: View[] = []
@@ -194,6 +199,8 @@ function hintFor(d: CycleDisplay): string {
 }
 
 function buildViews(p: ManifestEntry | undefined): void {
+  // A drag in progress on the old patch writes nothing more.
+  for (const v of views) v.drag?.d.cancel()
   curvesEl.innerHTML = ''
   views = (p?.displays ?? []).map((display) => {
     const fig = document.createElement('figure')
@@ -207,7 +214,8 @@ function buildViews(p: ManifestEntry | undefined): void {
     head.append(title, hint)
     const canvas = document.createElement('canvas')
     canvas.setAttribute('role', 'img')
-    canvas.setAttribute('aria-label', `${title.textContent}: one cycle, drawn from the kernel`)
+    canvas.setAttribute('aria-label', `${title.textContent}: one cycle, drawn from the kernel` +
+      (display.controls ? '. Its control points are also sliders, under "Control points as sliders".' : ''))
     const caption = document.createElement('figcaption')
     fig.append(head, canvas, caption)
     curvesEl.appendChild(fig)
@@ -322,7 +330,7 @@ function drawView(v: View): void {
     g.setLineDash([])
   }
   for (const hd of handles) {
-    const active = (v.drag?.param === hd.param) || (v.hover?.param === hd.param)
+    const active = (v.drag?.d.param === hd.param) || (v.hover?.param === hd.param)
     const r = (active ? 6.5 : 4.5) * dpr
     const x = plotX(plot, hd.phase), y = plotY(plot, hd.value)
     g.beginPath()
@@ -340,8 +348,10 @@ function drawView(v: View): void {
 
 /** Dragging a handle: Pointer Events, so a mouse, a pen and a finger all
  *  work; the canvas takes no touch gestures of its own (`touch-action:
- *  none`). A drag writes through the knob's one path, `KnobBank.set`, at
- *  most once per animation frame. */
+ *  none`). A drag (`HandleDrag`) writes through the knob's one path,
+ *  `KnobBank.set`, only when the pointer moves, at most once per animation
+ *  frame, and once more on release; a cancelled pointer drops what is
+ *  pending. */
 function attachPointer(v: View): void {
   const c = v.display.controls
   if (!c) return
@@ -357,44 +367,43 @@ function attachPointer(v: View): void {
     const radius = (e.pointerType === 'mouse' ? 10 : 22) * dpr
     return pickHandle(v.plot, controlHandles(c, (param) => bank!.get(param)), x, y, radius)
   }
-  let pending: number | null = null
-  let queued = false
-  const apply = (e: PointerEvent) => {
-    const knob = v.drag && bank?.knob(v.drag.param)
-    if (!knob || !v.plot) return
-    pending = dragValue(v.plot, knob, at(e).y)
-    if (queued) return
-    queued = true
-    requestAnimationFrame(() => {
-      queued = false
-      if (v.drag && pending !== null && bank) bank.set(v.drag.param, pending, v)
-      pending = null
-    })
-  }
   canvas.addEventListener('pointerdown', (e) => {
     const h = pick(e)
-    if (!h) return
+    if (!h || !bank || !v.plot) return
     e.preventDefault()
     canvas.setPointerCapture(e.pointerId)
-    v.drag = { param: h.param, pointerId: e.pointerId }
-    apply(e)
+    v.drag?.d.cancel()
+    // Grabbing writes nothing: the value follows the pointer's travel.
+    v.drag = { d: new HandleDrag(bank, h.param, v.plot, at(e).y, v), pointerId: e.pointerId, queued: false }
     requestDraw()
   })
   canvas.addEventListener('pointermove', (e) => {
-    if (v.drag) { if (e.pointerId === v.drag.pointerId) apply(e); return }
+    const g = v.drag
+    if (g) {
+      if (e.pointerId !== g.pointerId) return
+      g.d.move(at(e).y)
+      if (!g.queued) {
+        g.queued = true
+        requestAnimationFrame(() => { g.queued = false; g.d.flush() })
+      }
+      return
+    }
     if (e.pointerType !== 'mouse') return
     const h = pick(e)
     if (h?.param !== v.hover?.param || h?.phase !== v.hover?.phase) { v.hover = h; requestDraw() }
     canvas.style.cursor = h ? 'ns-resize' : ''
   })
-  const end = (e: PointerEvent) => {
-    if (!v.drag || e.pointerId !== v.drag.pointerId) return
+  const finish = (e: PointerEvent, how: 'end' | 'cancel') => {
+    const g = v.drag
+    if (!g || e.pointerId !== g.pointerId) return
+    if (how === 'end') g.d.end(); else g.d.cancel()
     v.drag = null
     requestDraw()
   }
-  canvas.addEventListener('pointerup', end)
-  canvas.addEventListener('pointercancel', end)
-  canvas.addEventListener('lostpointercapture', end)
+  canvas.addEventListener('pointerup', (e) => finish(e, 'end'))
+  canvas.addEventListener('pointercancel', (e) => finish(e, 'cancel'))
+  // Capture lost without a pointerup (pointerup already cleared the drag).
+  canvas.addEventListener('lostpointercapture', (e) => finish(e, 'cancel'))
   canvas.addEventListener('pointerleave', () => { if (v.hover) { v.hover = null; canvas.style.cursor = ''; requestDraw() } })
 }
 
@@ -431,6 +440,9 @@ function numbersOf(p: ManifestEntry, kernel?: KernelManifest): string {
 }
 
 async function select(p: ManifestEntry): Promise<void> {
+  // The patch on screen already (playing it, or starting it): a second
+  // click must not reload it from τ = 0.
+  if (p === current) return
   current = p
   for (const b of patchList.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.slug === p.slug))
   patchOther.value = p.featured ? '' : p.slug
@@ -555,7 +567,10 @@ async function start(patch: ManifestEntry): Promise<void> {
 
     setStatus(`loading ${patch.title}…`)
     const [wasm, s] = await Promise.all([
-      fetch(`./${patch.wasmPath}`).then((r) => r.arrayBuffer()),
+      fetch(`./${patch.wasmPath}`).then((r) => {
+        if (!r.ok) throw new Error(`${patch.wasmPath}: HTTP ${r.status}`)
+        return r.arrayBuffer()
+      }),
       patchState(patch),
     ])
     if (stale() || !host) return
@@ -581,9 +596,13 @@ async function start(patch: ManifestEntry): Promise<void> {
     setStatus(`playing ${patch.title}${offPitchNote(h, kernel.rate)}`)
   } catch (err) {
     if (stale()) return
+    // Stop whatever plays (a patch switched away from would otherwise play
+    // on, still taking its knobs, under a page showing another patch), so
+    // the page says what is heard: nothing.
+    const message = `Could not play ${patch.title}: ${(err as Error).message}`
+    await stop()
     setStatus('error')
-    setError(`${(err as Error).message}`)
-    setPlaying(false)
+    setError(message)
   }
 }
 

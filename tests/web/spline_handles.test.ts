@@ -30,7 +30,7 @@ import { WasmKernel, ParamWriter, kernelParams, controlPort, type KernelManifest
 import { cycleCurve, displayClock, displayCurve, glideTargets, withParams, type CycleDisplay } from '../../web/worker/curve'
 import { RenderAhead } from '../../web/worker/render_ahead'
 import {
-  KnobBank, controlHandles, controlPhase, dragValue, pickHandle, plotValue, plotX, plotY, type Knob, type Plot,
+  KnobBank, HandleDrag, controlHandles, controlPhase, dragValue, pickHandle, plotValue, plotX, plotY, type Knob, type Plot,
 } from '../../web/site/controls'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -113,6 +113,63 @@ describe('handle placement (pure)', () => {
     expect(sent.length).toBe(2)
     expect(b.get('c3')).toBe(0.25)
   })
+
+  test('HandleDrag: grabbing writes nothing; the value follows the travel; release lands the last move; cancel drops it', () => {
+    const plot: Plot = { width: 1000, height: 300, padX: 12, padY: 10, scale: 1.25 }
+    const sent: Array<[string, number]> = []
+    const knob: Knob = { param: 'c3', label: 'c3', min: -1, max: 1 }
+    const bank = () => new KnobBank([knob], () => 0.5, (n, v) => sent.push([n, v]))
+    const unit = plotY(plot, 0) - plotY(plot, 1) // pixels per unit of value
+    // A grab 20 px off the dot (inside a touch pick radius) and a tap with no
+    // move: nothing is written, the value stays.
+    let b = bank()
+    let d = new HandleDrag(b, 'c3', plot, plotY(plot, 0.5) + 20)
+    d.flush()
+    d.end()
+    expect(sent).toEqual([])
+    expect(b.get('c3')).toBe(0.5)
+    // A move writes only on flush, by the travel from the grab, not to the
+    // pointer's own height.
+    b = bank()
+    const y0 = plotY(plot, 0.5) + 20
+    d = new HandleDrag(b, 'c3', plot, y0, 'drag')
+    expect(d.move(y0 - 0.25 * unit)).toBeCloseTo(0.75, 12)
+    expect(sent).toEqual([])
+    d.flush()
+    expect(sent.length).toBe(1)
+    expect(sent[0]![1]).toBeCloseTo(0.75, 12)
+    d.flush() // nothing new to write
+    expect(sent.length).toBe(1)
+    // A flick: two moves within a frame, then release; the last one lands.
+    d.move(y0 - 0.1 * unit)
+    d.move(y0 + 0.6 * unit)
+    d.end()
+    expect(sent.length).toBe(2)
+    expect(sent[1]![1]).toBeCloseTo(-0.1, 12)
+    expect(b.get('c3')).toBeCloseTo(-0.1, 12)
+    // after release, a stale frame callback writes nothing
+    d.move(y0)
+    d.flush()
+    expect(sent.length).toBe(2)
+    expect(d.active).toBe(false)
+    // Clamped to the knob.
+    b = bank()
+    d = new HandleDrag(b, 'c3', plot, y0)
+    expect(d.move(y0 - 10 * unit)).toBe(1)
+    d.cancel() // cancelled: the pending move is dropped
+    expect(sent.length).toBe(2)
+    expect(b.get('c3')).toBe(0.5)
+    d.flush()
+    expect(sent.length).toBe(2)
+    // The bank is the one at the grab: another patch's bank is never written.
+    const other = new KnobBank([knob], () => 0, (n, v) => sent.push([n, v]))
+    d = new HandleDrag(b, 'c3', plot, y0)
+    d.move(y0 + unit * 0.5)
+    d.end()
+    expect(other.get('c3')).toBe(0)
+    expect(b.get('c3')).toBeCloseTo(0, 12)
+    expect(() => new HandleDrag(b, 'nope', plot, 0)).toThrow(RangeError)
+  })
 })
 
 ;(haveDist ? describe : describe.skip)('handles on the shipped spline curves', () => {
@@ -179,35 +236,58 @@ describe('handle placement (pure)', () => {
     expectSame(snapshot(k, m), before)
   })
 
-  test('a drag is a knob write: picked on the plot, set through KnobBank, spliced by RenderAhead, drawn through the handle', async () => {
-    const { k, m } = await shipped('spline-voice')
-    const e = entry('spline-voice')
-    const ra = new RenderAhead(m.rate, () => {}, () => 0, {}, (err) => { throw new Error(err) })
-    const t = ra.beginLoad()
-    ra.adopt(t, k, m, e.audio)
-    ra.playhead(0)
-    while (ra.step()) { /* splice the patch in and render ahead */ }
-    const bank = new KnobBank(e.knobs, (p) => controlPort(m, `param:${p}`)?.default, (n, v) => ra.setParam(n, v))
-    const d = e.displays[0]!
-    const plot: Plot = { width: 1000, height: 300, padX: 12, padY: 10, scale: d.controls!.range! }
-    const hs = controlHandles(d.controls!, (p) => bank.get(p))
-    // a pointer a few pixels off c3 (phase 3/12, value 0.9)
-    const h = pickHandle(plot, hs, plotX(plot, 0.25) + 3, plotY(plot, 0.9) - 4, 10)!
-    expect(h).toMatchObject({ param: 'c3', index: 3, value: 0.9 })
-    const before = knotsOf(k, m, 0, d, 12)
-    expect(Math.abs(before[3]! - 0.9)).toBeLessThan(KNOT)
-    // drag it down to −0.4: the value at that height, clamped to the knob
-    const v = dragValue(plot, bank.knob('c3')!, plotY(plot, -0.4))
-    expect(v).toBeCloseTo(-0.4, 12)
-    bank.set('c3', v, 'drag')
-    expect(value(k, m, 'c3')).toBe(0.9) // a write waits for the next splice
-    ra.step()
-    expect(value(k, m, 'c3')).toBe(v) // spliced: the glide's target
-    const src = ra.displaySource()!
-    expect(src.kernel).toBe(k)
-    const after = knotsOf(src.kernel, m, src.frame, d, 12)
-    expect(Math.abs(after[3]! - v)).toBeLessThan(KNOT) // the curve passes through the moved handle
-    for (const i of [0, 1, 5, 6, 9]) expect(Math.abs(after[i]! - before[i]!)).toBeLessThan(KNOT)
+  for (const slug of ['spline-voice', 'spline-mod']) {
+    test(`${slug}: a drag is a glided knob write: grabbed on the plot, set through KnobBank, spliced by RenderAhead, drawn through the handle`, async () => {
+      const { k, m } = await shipped(slug)
+      const e = entry(slug)
+      const ra = new RenderAhead(m.rate, () => {}, () => 0, {}, (err) => { throw new Error(err) })
+      const t = ra.beginLoad()
+      ra.adopt(t, k, m, e.audio)
+      ra.playhead(0)
+      while (ra.step()) { /* splice the patch in and render ahead */ }
+      const bank = new KnobBank(e.knobs, (p) => controlPort(m, `param:${p}`)?.default, (n, v) => ra.setParam(n, v))
+      const d = e.displays[0]!
+      const K = d.controls!.params.length
+      // the curve the handles sit on: the wave, or spline-mod's reference curve
+      const knots = (frame: number) => displayCurve(k, m, frame, d, K, d.base)!.data
+      const plot: Plot = { width: 1000, height: 300, padX: 12, padY: 10, scale: d.controls!.range! }
+      const c3 = bank.get('c3')
+      // Every control point glides (spline-mod's too), and so does level.
+      for (const p of [...d.controls!.params, 'level'])
+        expect(controlPort(m, `param:${p}`)?.discipline).toMatchObject({ discipline: 'glide', glide_dur_sec: 0.03, base: p })
+      // a pointer a few pixels off c3 (phase 3/K)
+      const x = plotX(plot, 3 / K) + 3, y0 = plotY(plot, c3) - 4
+      const h = pickHandle(plot, controlHandles(d.controls!, (p) => bank.get(p)), x, y0, 10)!
+      expect(h).toMatchObject({ param: 'c3', index: 3, value: c3 })
+      const before = knots(0)
+      expect(Math.abs(before[3]! - c3)).toBeLessThan(KNOT)
+      // grab, then travel down by the height of (c3 − (−0.4)): lands at −0.4
+      const drag = new HandleDrag(bank, h.param, plot, y0, 'drag')
+      expect(drag.move(y0 + plotY(plot, -0.4) - plotY(plot, c3))).toBeCloseTo(-0.4, 12)
+      drag.end()
+      const v = bank.get('c3')
+      expect(v).toBeCloseTo(-0.4, 12)
+      expect(value(k, m, 'c3')).toBe(c3) // a write waits for the next splice
+      ra.step()
+      expect(value(k, m, 'c3')).toBe(v) // spliced: the glide's target
+      const port = (s: string) => k.paramIndex(`param:c3${s}`)
+      expect(k.getParam(port('#v0'))).toBe(c3) // a ramp from where it was
+      const src = ra.displaySource()!
+      expect(src.kernel).toBe(k)
+      const after = knots(src.frame)
+      expect(Math.abs(after[3]! - v)).toBeLessThan(KNOT) // the curve passes through the moved handle
+      for (const i of [0, 1, 5, 6]) expect(Math.abs(after[i]! - before[i]!)).toBeLessThan(KNOT)
+    })
+  }
+
+  test('a display override that names its clock\'s param moves the clock too, and is put back', async () => {
+    const { k, m } = await shipped('spline-mod')
+    const d = entry('spline-mod').displays[0]!
+    const before = snapshot(k, m)
+    const c = displayCurve(k, m, 5000, d, 64, { pitch: 220 })!
+    expect(c.freq).toBe(220)
+    expect(displayCurve(k, m, 5000, d, 64)!.freq).toBe(110)
+    expectSame(snapshot(k, m), before)
   })
 })
 

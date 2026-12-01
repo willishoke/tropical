@@ -203,8 +203,7 @@ export function cycleCurve(k: WasmKernel, rate: number, frame: number, channel: 
 export function displayCurve(k: WasmKernel, manifest: KernelManifest, frame: number, d: CycleDisplay,
     points: number, overrides?: Record<string, number>):
     { freq: number; cycle: bigint; taus: BigInt64Array; data: Float64Array } | null {
-  const clock = displayClock(k, manifest, d)
-  if (clock === null || d.channel >= k.outputChannelCount) return null
+  if (d.channel >= k.outputChannelCount) return null
   let hold: number | undefined
   if (d.hold !== undefined) {
     hold = k.paramIndex(`param:${d.hold}`)
@@ -216,9 +215,14 @@ export function displayCurve(k: WasmKernel, manifest: KernelManifest, frame: num
     if (j < 0) throw new RangeError(`display override '${name}' names no param of the kernel`)
     writes.push([j, value])
   }
-  const c = withParams(k, writes, () =>
-    cycleCurve(k, manifest.rate, frame, d.channel, clock.freq, points, clock.offset, hold))
-  return c && { freq: clock.freq, ...c }
+  // The clock is read under the same values, so an override that names the
+  // clock's own param moves the clock too.
+  return withParams(k, writes, () => {
+    const clock = displayClock(k, manifest, d)
+    if (clock === null) return null
+    const c = cycleCurve(k, manifest.rate, frame, d.channel, clock.freq, points, clock.offset, hold)
+    return c && { freq: clock.freq, ...c }
+  })
 }
 
 /** The glides a kernel of type `manifest` carries, as the port indices of
