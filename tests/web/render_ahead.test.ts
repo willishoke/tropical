@@ -18,12 +18,19 @@
  *  5. A patch swap fades the old patch out and the new one in, gap-free.
  *  6. The per-chunk render cost of every shipped patch, against which the
  *     lookahead default is set.
+ *  7. The spline patches' frequency knobs (`pitch`, the pulse `rate`, the
+ *     `lfo` rate) are anchored: a move mid-playout, and a write ten hours in,
+ *     steps the output by no more than the patch's own steady-state largest
+ *     step. The same patch with its knobs raw (the source with the
+ *     disciplines removed, compiled here) jumps, so the check discriminates.
  *
- * Needs web/dist/patches (`bun web/build_patches.ts`).
+ * Needs web/dist/patches (`bun web/build_patches.ts`) and, for 7, diffcli.
  */
 import { describe, test, expect, afterAll, setDefaultTimeout } from 'bun:test'
-import { readFileSync, existsSync } from 'fs'
+import { spawnSync } from 'bun'
+import { readFileSync, writeFileSync, existsSync, mkdtempSync, rmSync } from 'fs'
 import { join, resolve, dirname } from 'path'
+import { tmpdir } from 'os'
 import { fileURLToPath } from 'url'
 import { WasmKernel, ParamWriter, type KernelManifest } from '../../web/runtime/index'
 import { RENDER_AHEAD_DEFAULTS, RenderAhead } from '../../web/worker/render_ahead'
@@ -35,7 +42,13 @@ import {
 setDefaultTimeout(120_000)
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
-const distDir = resolve(__dirname, '../../web/dist/patches')
+const repoRoot = resolve(__dirname, '../..')
+const distDir = resolve(repoRoot, 'web/dist/patches')
+const diffcli = process.env.TROPICAL_DIFFCLI
+  ? resolve(process.env.TROPICAL_DIFFCLI)
+  : resolve(repoRoot, 'lean/.lake/build/bin/diffcli')
+const scratch = mkdtempSync(join(tmpdir(), 'render-ahead-'))
+afterAll(() => rmSync(scratch, { recursive: true, force: true }))
 const DEVICE_FRAMES = 256
 const STALL_MS = 20_000
 const stalls = stallSchedule(1, STALL_MS)
@@ -57,6 +70,30 @@ function audioOf(slug: string): number[] {
   const e = index.find((x) => x.slug === slug)
   if (!e) throw new Error(`${slug} is not in index.json`)
   return e.audio
+}
+
+/** `slug`'s source patch with every `paramDecl`'s discipline removed (every
+ *  knob raw: the spline patches as they were before their frequency knobs
+ *  were anchored), compiled into the scratch directory as `<slug>-raw`. */
+function compileRaw(slug: string): string {
+  const name = `${slug}-raw`
+  if (existsSync(join(scratch, `${name}.manifest.json`))) return name
+  const patch = JSON.parse(readFileSync(join(repoRoot, 'web/patches', `${slug}.json`), 'utf-8'))
+  for (const d of patch.body.decls) if (d.op === 'paramDecl') delete d.discipline
+  const src = join(scratch, `${name}.json`)
+  writeFileSync(src, JSON.stringify(patch))
+  const w = spawnSync([diffcli, 'compile-wasm', src, `--out=${join(scratch, `${name}.wasm`)}`, '--frames', '128'], { cwd: repoRoot })
+  if (w.exitCode !== 0) throw new Error(`compile-wasm failed: ${w.stderr.toString()}`)
+  const k = spawnSync([diffcli, 'compile-kernel', src, '--frames', '128'], { cwd: repoRoot })
+  if (k.exitCode !== 0) throw new Error(`compile-kernel failed: ${k.stderr.toString()}`)
+  writeFileSync(join(scratch, `${name}.manifest.json`), k.stdout.toString())
+  return name
+}
+
+async function loadFrom(dir: string, name: string): Promise<{ k: WasmKernel; m: KernelManifest }> {
+  const m = JSON.parse(readFileSync(join(dir, `${name}.manifest.json`), 'utf-8')) as KernelManifest
+  const k = await WasmKernel.instantiate(new Uint8Array(readFileSync(join(dir, `${name}.wasm`))), m)
+  return { k, m }
 }
 
 async function run(slug: string, cfg: Omit<SimConfig, 'kernel' | 'manifest'>) {
@@ -174,6 +211,125 @@ describe('render-ahead playout (virtual time, no audio device)', () => {
       // and the write did change what plays after the splice
       expect(firstDiff(base.out, moved.out)).toBeGreaterThanOrEqual(moved.splices[1]!)
     }
+  })
+
+  // The frequency knobs of the spline patches drive a `ClockPhasor` on τ
+  // bare, so they are anchored: a write moves the clock's `#phase` offset by
+  // the phase jump `Δinc·τ` and the phase is continuous at the splice. The
+  // step at the splice is then one the patch takes anyway, so the largest
+  // step around it is at most the patch's own steady-state largest step (at
+  // the old and the new value). Written raw, the phase jumps by `Δinc·τ` to
+  // an effectively arbitrary point: how far the output steps depends on
+  // where it lands (it can land near where it was), so each knob moves to
+  // several values; every anchored write holds the bound, and some raw write
+  // of each knob breaks it.
+  const FREQ_KNOBS = [
+    ['spline-voice', 'param:pitch', [233, 262, 311, 440]],
+    ['spline-voice', 'param:rate', [2.5, 3.1, 4.7, 7]],
+    ['spline-tremolo', 'param:pitch', [175, 196, 247, 330]],
+    ['spline-tremolo', 'param:lfo', [4.3, 5.5, 8, 13]],
+  ] as const
+  /** Frames either side of the splice that count as "around" it. */
+  const W = 256
+  /** The largest step within `W` frames of the splice `S`, against the
+   *  steady-state largest step `steady`: the largest step of the same patch
+   *  outside that window (before it at the old value, after it at the new
+   *  one). The window is excluded from `steady`, so the ratio measures the
+   *  splice: above 1 when the window holds a step the patch does not take
+   *  anywhere else. */
+  const spliceRatio = (out: Float32Array, S: number, steady: number) => {
+    const splice = maxStep(out.subarray(S - W, S + W))
+    return { splice, steady, ratio: splice / steady }
+  }
+  const knobRows: string[] = []
+  const knobRow = (slug: string, name: string, value: number, where: string,
+      r: ReturnType<typeof spliceRatio>, a: ReturnType<typeof spliceRatio>) =>
+    knobRows.push(`| ${slug} | ${name.replace('param:', '')} → ${value} | ${where} | ${a.steady.toFixed(4)} | ` +
+      `${r.splice.toFixed(4)} (${r.ratio.toFixed(2)}×) | ${a.splice.toFixed(4)} (${a.ratio.toFixed(2)}×) |`)
+
+  // spline-voice's envelope is silent for the second half of each 2 Hz pulse
+  // (its hold value is 0), so each write lands about a quarter of a pulse in,
+  // where the voice is loud: 10.1 s plus the knob latency, and, in place,
+  // ten hours plus 50 100 frames (50 100 mod 22 050 = 6000, 0.27 of a pulse).
+  test('spline patches: a frequency knob moved mid-playout is continuous (anchored); raw, it jumps', async () => {
+    const dur = 12_000, at = 10_100
+    for (const [slug, name, values] of FREQ_KNOBS) {
+      const audio = audioOf(slug)
+      const rawName = compileRaw(slug)
+      const sim = async (raw: boolean, controls: SimConfig['controls']) => {
+        const { k, m } = raw ? await loadFrom(scratch, rawName) : await load(slug)
+        return simulate({ deviceFrames: DEVICE_FRAMES, audio, durationMs: dur, variant: 'ahead', controls, kernel: k, manifest: m })
+      }
+      const base = await sim(false, [])
+      // with no knob moving, the raw and the anchored kernel play the same
+      expect(firstDiff((await sim(true, [])).out, base.out)).toBe(-1)
+      let worstRaw = 0
+      for (const value of values) {
+        const controls = [{ at, msg: { type: 'param' as const, name, value } }]
+        const result: Record<string, ReturnType<typeof spliceRatio>> = {}
+        let S = -1
+        for (const raw of [true, false]) {
+          const moved = await sim(raw, controls)
+          S = moved.splices[1]!
+          expect(S).toBeGreaterThan((at * moved.rate) / 1000) // τ ≈ 10 s
+          // nothing changes before the splice; anchored, the phase is
+          // continuous, so the sample at the splice is still the old one
+          expect(firstDiff(base.out, moved.out)).toBeGreaterThanOrEqual(raw ? S : S + 1)
+          // the patch before the window (past the fade-in) and after it, at
+          // the new value
+          const steady = Math.max(
+            maxStep(base.out.subarray(base.origin + 2 * 2048, S - W)), maxStep(moved.out.subarray(S + W)))
+          result[raw ? 'raw' : 'anchor'] = spliceRatio(moved.out, S, steady)
+        }
+        const r = result.raw!, a = result.anchor!
+        knobRow(slug, name, value, `playout, splice at τ = ${((S - base.origin) / base.rate).toFixed(3)} s`, r, a)
+        expect(a.ratio).toBeLessThanOrEqual(1)
+        worstRaw = Math.max(worstRaw, r.ratio)
+      }
+      expect(worstRaw).toBeGreaterThan(1.5)
+    }
+  })
+
+  test('spline patches: a frequency knob written ten hours in is continuous (anchored); raw, it jumps', async () => {
+    for (const [slug, name, values] of FREQ_KNOBS) {
+      const audio = audioOf(slug)
+      let worstRaw = 0
+      for (const value of values) {
+        const result: Record<string, ReturnType<typeof spliceRatio>> = {}
+        for (const raw of [true, false]) {
+          const { k, m } = raw ? await loadFrom(scratch, compileRaw(slug)) : await load(slug)
+          const N = m.rate // one second either side of the write
+          const far = 10 * 3600 * m.rate + 6000 // the write is at far + N
+          const out = new Float32Array(2 * N)
+          k.seek(far)
+          k.process([out.subarray(0, N)], N, audio)
+          new ParamWriter(m).write(k, name, value, k.frame)
+          k.process([out.subarray(N)], N, audio)
+          if (!raw) {
+            // the phase is continuous: the sample at the write is the one the
+            // kernel plays there unwritten
+            const fresh = (await load(slug)).k, ref = new Float32Array(1)
+            fresh.seek(far + N)
+            fresh.process([ref], 1, audio)
+            expect(out[N]).toBe(ref[0]!)
+          }
+          // the patch before the window and after it, at the new value
+          const steady = Math.max(maxStep(out.subarray(0, N - W)), maxStep(out.subarray(N + W)))
+          result[raw ? 'raw' : 'anchor'] = spliceRatio(out, N, steady)
+        }
+        const r = result.raw!, a = result.anchor!
+        knobRow(slug, name, value, 'in place, τ = 10 h + 50 100 frames', r, a)
+        expect(a.ratio).toBeLessThanOrEqual(1)
+        worstRaw = Math.max(worstRaw, r.ratio)
+      }
+      expect(worstRaw).toBeGreaterThan(1.5)
+    }
+  })
+
+  afterAll(() => {
+    if (knobRows.length === 0) return
+    console.log(['', '| patch | write | where | steady-state max step | raw: max step around the splice | anchored: max step around the splice |',
+      '|---|---|---|---|---|---|', ...knobRows, ''].join('\n'))
   })
 
   // A tap is an observation channel: the cutoff tap of spectral-filter-fm

@@ -21,6 +21,8 @@ type ManifestEntry = {
   audio: number[]
   /** Curves to draw: one cycle of an output channel each (`worker/curve.ts`). */
   displays?: CycleDisplay[]
+  /** The rate the kernel is compiled for; the AudioContext runs at it. */
+  rate: number
   wasmPath: string
   manifestPath: string
 }
@@ -219,16 +221,49 @@ patchSelect.addEventListener('change', async () => {
   }
 })
 
+/** Bumped by Stop: a Play still awaiting (a context reopen, startHost, the
+ *  fetch) sees its token go stale and gives up instead of starting a patch
+ *  after Stop. */
+let playToken = 0
+
+/** The status line's note when the context does not run at the kernel's
+ *  rate (a browser that ignores `sampleRate`): the patch plays, off pitch. */
+function offPitchNote(h: TropicalHost, kernelRate: number): string {
+  const ratio = h.pitchRatio(kernelRate)
+  if (ratio === 1) return ''
+  const cents = 1200 * Math.log2(ratio)
+  return ` — this browser runs audio at ${h.rate} Hz, not the patch's ${kernelRate} Hz, ` +
+    `so pitch and tempo are ×${ratio.toFixed(4)} (${cents >= 0 ? '+' : ''}${cents.toFixed(0)} cents)`
+}
+
 playBtn.addEventListener('click', async () => {
+  const token = ++playToken
+  const stale = () => token !== playToken
   try {
     setError('')
     playBtn.disabled = true
     const patch = currentPatch()
     if (!patch) return
 
+    // The context runs at the kernel's rate and the browser resamples to the
+    // device, so the pitch is the kernel's on any hardware. A patch compiled
+    // for another rate needs a context of its own. (A browser that ignored
+    // the rate asked for is not asked again: `requestedRate` is what it was
+    // asked, `rate` what it gave.)
+    if (host && host.requestedRate !== patch.rate) {
+      const old = host
+      host = null
+      await old.fadeOut()
+      await old.dispose()
+      if (stale()) return // Stop was pressed meanwhile
+    }
     if (!host) {
       setStatus('initializing audio…')
-      host = await startHost({ workletUrl: './worklet.js', rendererUrl: './renderer.js', outputChannels: 2 })
+      const h = await startHost({
+        workletUrl: './worklet.js', rendererUrl: './renderer.js', outputChannels: 2, sampleRate: patch.rate,
+      })
+      if (stale()) { await h.dispose(); return }
+      host = h
     }
 
     setStatus(`loading ${patch.title}…`)
@@ -236,6 +271,7 @@ playBtn.addEventListener('click', async () => {
       fetch(`./${patch.wasmPath}`).then((r) => r.arrayBuffer()),
       fetch(`./${patch.manifestPath}`).then((r) => r.json() as Promise<KernelManifest>),
     ])
+    if (stale() || !host) return
     setInfo(
       `wasm: ${(wasm.byteLength / 1024).toFixed(1)} KB · ` +
       `frames: ${kernelFrames(manifestJson)} · params: ${kernelParams(manifestJson).length} · ` +
@@ -248,9 +284,10 @@ playBtn.addEventListener('click', async () => {
     sendKnobs(patch)
     showDisplays(patch)
     host.fadeIn()
-    setStatus(`playing — ${patch.title}`)
+    setStatus(`playing — ${patch.title}${offPitchNote(host, manifestJson.rate)}`)
     stopBtn.disabled = false
   } catch (err) {
+    if (stale()) return
     setStatus('error')
     setError(`${(err as Error).message}`)
     playBtn.disabled = false
@@ -258,6 +295,7 @@ playBtn.addEventListener('click', async () => {
 })
 
 stopBtn.addEventListener('click', async () => {
+  playToken++
   stopBtn.disabled = true
   setStatus('stopping…')
   clearDisplays()

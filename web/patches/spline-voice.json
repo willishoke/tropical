@@ -7,7 +7,8 @@
    {
     "op": "paramDecl",
     "name": "pitch",
-    "value": 220
+    "value": 220,
+    "discipline": "anchor"
    },
    {
     "op": "paramDecl",
@@ -72,7 +73,8 @@
    {
     "op": "paramDecl",
     "name": "rate",
-    "value": 2
+    "value": 2,
+    "discipline": "anchor"
    },
    {
     "op": "paramDecl",

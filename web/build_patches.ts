@@ -64,7 +64,7 @@ for (const f of readdirSync(distDir)) {
   }
 }
 
-const index: Array<Entry & { wasmPath: string; manifestPath: string }> = []
+const index: Array<Entry & { rate: number; wasmPath: string; manifestPath: string }> = []
 for (const { slug, title, description, knobs, audio: declaredAudio, displays } of manifest) {
   const src = resolve(patchesDir, `${slug}.json`)
 
@@ -92,6 +92,7 @@ for (const { slug, title, description, knobs, audio: declaredAudio, displays } o
   // knob that names nothing, or a discipline the player does not implement,
   // fails the build rather than becoming a dead slider.
   const kernelType = JSON.parse(k.stdout.toString()) as {
+    rate: number
     inputs: { name: string; discipline?: { discipline: string; companions?: string[] } }[]
     outputs: { shape: number[] }[]
   }
@@ -130,17 +131,22 @@ for (const { slug, title, description, knobs, audio: declaredAudio, displays } o
     if (display.freqParam !== undefined) {
       const port = kernelType.inputs.find((p) => p.name === `param:${display.freqParam}`)
       if (!port) throw new Error(`${slug}: display freqParam '${display.freqParam}' names no param of the kernel`)
-      // The display reads the clock by the plain phasor law; an anchored
-      // param carries a phase offset (`#phase`) and an `anchor_clock` one
-      // runs on the master clock, so its curve would be drawn rotated or
-      // stretched.
+      // The display reads the clock by the stdlib phasor law on τ: a raw
+      // param with offset 0, or an anchored one whose offset is its
+      // `#phase` companion (worker/curve.ts, `displayClock`). An
+      // `anchor_clock` param runs on the master clock, which the display
+      // does not model, so its curve would be drawn rotated or stretched.
       const d = port.discipline?.discipline ?? 'raw'
-      if (d !== 'raw')
-        throw new Error(`${slug}: display freqParam '${display.freqParam}' has discipline '${d}'; a display reads only a raw frequency`)
+      if (d !== 'raw' && d !== 'anchor')
+        throw new Error(`${slug}: display freqParam '${display.freqParam}' has discipline '${d}'; a display reads a raw or anchor frequency only`)
     }
   }
 
-  index.push({ slug, title, description, ...(knobs ? { knobs } : {}), audio, ...(displays ? { displays } : {}), wasmPath: `patches/${slug}.wasm`, manifestPath: `patches/${slug}.manifest.json` })
+  // The player opens its AudioContext at the kernel's rate (a kernel frame
+  // is a context frame; the browser resamples to the device).
+  if (!(Number.isFinite(kernelType.rate) && kernelType.rate > 0))
+    throw new Error(`${slug}: the kernel declares no positive rate`)
+  index.push({ slug, title, description, rate: kernelType.rate, ...(knobs ? { knobs } : {}), audio, ...(displays ? { displays } : {}), wasmPath: `patches/${slug}.wasm`, manifestPath: `patches/${slug}.manifest.json` })
   console.log(`built ${slug.padEnd(22)} ${statSync(wasmPath).size.toString().padStart(7)} B wasm`)
 }
 

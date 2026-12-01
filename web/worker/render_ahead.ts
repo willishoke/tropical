@@ -145,7 +145,11 @@ export class RenderAhead {
    *  `audio` names the kernel channels that are sound, in host order. A
    *  kernel with more than one channel must name them (its others are taps,
    *  which never reach the device), so one without a list is refused; a
-   *  one-channel kernel plays its channel. */
+   *  one-channel kernel plays its channel. A kernel compiled for a rate other
+   *  than the player's plays at `rate / manifest.rate` of its pitch and
+   *  tempo: a kernel frame is a player frame and nothing here resamples (the
+   *  host opens its AudioContext at the kernel's rate, and says so when the
+   *  browser does not). Its knob writes and displays stay in kernel time. */
   adopt(token: number, kernel: WasmKernel, manifest: KernelManifest, audio?: number[]): void {
     if (token !== this.loadToken) return
     if (audio === undefined) {

@@ -3,7 +3,7 @@
  * itself (`WasmKernel.renderAt`) for the player's display. Nothing here
  * computes a sample: every point is `f(τ)` at a chosen clock value.
  */
-import { CLOCK_FRAC_BITS, type WasmKernel } from '../runtime/index.js'
+import { CLOCK_FRAC_BITS, kernelParams, type KernelManifest, type WasmKernel } from '../runtime/index.js'
 
 /** What a patch's manifest entry declares to display: output `channel` (an
  *  audio channel or a tap) over one cycle of a clock of frequency `freq`,
@@ -22,6 +22,8 @@ export type Curve = {
 /** The most points one curve may ask for. */
 export const MAX_CURVE_POINTS = 8192
 
+const TWO_POW_32 = 4294967296
+
 /** The cycle's frequency now: fixed, or read from the kernel's own param
  *  cell (the value it renders with). `null` when there is no positive one. */
 export function displayFreq(k: WasmKernel, d: CycleDisplay): number | null {
@@ -34,28 +36,68 @@ export function displayFreq(k: WasmKernel, d: CycleDisplay): number | null {
   return f !== undefined && f > 0 && Number.isFinite(f) ? f : null
 }
 
+/** The clock a display reads, as the kernel holds it now: its frequency and
+ *  its phase offset `offset` on ℤ/2³² (the clock's phase at τ is
+ *  `⌊inc·τ/2¹⁶⌋ + offset`). A fixed `freq` or a raw `freqParam` has offset 0.
+ *  An `anchor` `freqParam` drives a `ClockPhasor` on τ whose offset input is
+ *  the param's `#phase` companion: the compiler wires it there and allows
+ *  no other reader of the param (design/host-param-dispatch.md, "Patch-bay
+ *  params"). The offset is read from the companion's cell, the value the
+ *  kernel renders with, as the kernel converts it: `trunc(φ·2³²)`. `null`
+ *  when there is no positive frequency, or when the param runs on a clock
+ *  law this host does not model (`anchor_clock`, the master clock, or any
+ *  other discipline). */
+export function displayClock(k: WasmKernel, manifest: KernelManifest, d: CycleDisplay):
+    { freq: number; offset: bigint } | null {
+  const freq = displayFreq(k, d)
+  if (freq === null) return null
+  if (d.freqParam === undefined) return { freq, offset: 0n }
+  const port = kernelParams(manifest).find((p) => p.name === `param:${d.freqParam}`)
+  const discipline = port?.discipline?.discipline ?? 'raw'
+  if (discipline === 'raw') return { freq, offset: 0n }
+  if (discipline !== 'anchor') return null
+  const companion = port!.discipline!.companions?.[0]
+  const j = companion === undefined ? -1 : k.paramIndex(`param:${companion}`)
+  // No companion slot: the writer degrades to raw and the offset stays 0.
+  if (j < 0) return { freq, offset: 0n }
+  const phi = k.getParam(j)
+  if (!Number.isFinite(phi)) return null
+  return { freq, offset: BigInt.asUintN(32, BigInt(Math.trunc(phi * TWO_POW_32))) }
+}
+
 /** The phasor increment at `freq`: `trunc(freq · 2³² / rate)`, computed as
  *  the stdlib clock computes it (`EmitArrow.phasorPhaseSig`), so the clock's
- *  phase at clock word τ is `⌊inc · τ / 2¹⁶⌋ mod 2³²`. */
+ *  phase at clock word τ is `⌊inc · τ / 2¹⁶⌋ + offset mod 2³²`. */
 export function phasorInc(freq: number, rate: number): bigint {
   return BigInt(Math.trunc((freq * 2 ** 32) / rate))
 }
 
+/** `⌈a / b⌉` for `b > 0` and either sign of `a` (BigInt `/` truncates). */
+function ceilDiv(a: bigint, b: bigint): bigint {
+  const q = a / b
+  return q * b < a ? q + 1n : q
+}
+
 /** The clock words of `points` evenly spaced phases of the cycle containing
- *  kernel frame `frame`, for a clock of increment `inc` with phase 0 at τ = 0
- *  (a `ClockPhasor` with offset 0 on τ). Point `j` is the first word at or
- *  after phase `cycle + j / points`: `⌈(cycle·points + j) · 2⁴⁸ / (inc ·
- *  points)⌉`, exact in BigInt. Its phase is then that phase plus less than
- *  one word's worth, `inc / 2¹⁶` phase units, so point 0 is the cycle's phase
- *  0 on the Q48.16 grid. */
-export function cycleTaus(inc: bigint, frame: number, points: number): { cycle: bigint; taus: BigInt64Array } {
+ *  kernel frame `frame`, for a clock of increment `inc` and phase offset
+ *  `offset` (a `ClockPhasor` on τ, phase `⌊inc·τ/2¹⁶⌋ + offset`; with offset
+ *  0, phase 0 is at τ = 0). In units of 2⁻⁴⁸ of a cycle the clock's
+ *  unwrapped phase is `inc·τ + offset·2¹⁶`: the offset is a whole number of
+ *  2⁻³², so it commutes with the floor. Point `j` is the first word at or
+ *  after phase `cycle + j / points`: `⌈((cycle·points + j)·2⁴⁸ −
+ *  offset·2¹⁶·points) / (inc · points)⌉`, exact in BigInt. Its phase is then
+ *  that phase plus less than one word's worth, `inc / 2¹⁶` phase units, so
+ *  point 0 is the cycle's phase 0 on the Q48.16 grid. With an offset, the
+ *  first cycle's phase 0 can fall before τ = 0; those words are negative,
+ *  and the kernel evaluates them like any other. */
+export function cycleTaus(inc: bigint, frame: number, points: number, offset = 0n):
+    { cycle: bigint; taus: BigInt64Array } {
   const F = BigInt(CLOCK_FRAC_BITS)
-  const cycle = (inc * (BigInt(frame) << F)) >> 48n
+  const shift = offset << F
+  const cycle = (inc * (BigInt(frame) << F) + shift) >> 48n
   const N = BigInt(points), den = inc * N
-  const taus = BigInt64Array.from({ length: points }, (_, j) => {
-    const num = (cycle * N + BigInt(j)) << 48n
-    return (num + den - 1n) / den
-  })
+  const taus = BigInt64Array.from({ length: points }, (_, j) =>
+    ceilDiv(((cycle * N + BigInt(j)) << 48n) - shift * N, den))
   return { cycle, taus }
 }
 
@@ -68,17 +110,31 @@ export function channelAt(k: WasmKernel, taus: BigInt64Array, channel: number): 
   return out
 }
 
-/** One cycle of output `channel`: the clock cycle (frequency `freq` at the
- *  kernel's `rate`) that contains kernel frame `frame`, from its phase 0, at
- *  `points` points. `null` when the clock does not advance. */
+/** One cycle of output `channel`: the cycle of the clock (frequency `freq`
+ *  at the kernel's `rate`, phase offset `offset` on ℤ/2³²) that contains
+ *  kernel frame `frame`, from its phase 0, at `points` points. `null` when
+ *  the clock does not advance. */
 export function cycleCurve(k: WasmKernel, rate: number, frame: number, channel: number,
-    freq: number, points: number): { cycle: bigint; taus: BigInt64Array; data: Float64Array } | null {
+    freq: number, points: number, offset = 0n): { cycle: bigint; taus: BigInt64Array; data: Float64Array } | null {
   if (!Number.isInteger(points) || points < 2 || points > MAX_CURVE_POINTS)
     throw new RangeError(`curve points must be an integer in [2, ${MAX_CURVE_POINTS}]`)
   if (!Number.isInteger(channel) || channel < 0 || channel >= k.outputChannelCount)
     throw new RangeError(`no kernel output channel ${channel}`)
   const inc = phasorInc(freq, rate)
   if (inc <= 0n) return null
-  const { cycle, taus } = cycleTaus(inc, frame, points)
+  const { cycle, taus } = cycleTaus(inc, frame, points, BigInt.asUintN(32, offset))
   return { cycle, taus, data: channelAt(k, taus, channel) }
+}
+
+/** Display `d` of a kernel of type `manifest`, at kernel frame `frame`: the
+ *  clock as the kernel holds it now (`displayClock`), then one cycle of the
+ *  channel over it (`cycleCurve`). `null` when the display cannot be drawn:
+ *  no such channel, no positive frequency, or a clock law the host does not
+ *  model. This is what the renderer posts. */
+export function displayCurve(k: WasmKernel, manifest: KernelManifest, frame: number, d: CycleDisplay,
+    points: number): { freq: number; cycle: bigint; taus: BigInt64Array; data: Float64Array } | null {
+  const clock = displayClock(k, manifest, d)
+  if (clock === null || d.channel >= k.outputChannelCount) return null
+  const c = cycleCurve(k, manifest.rate, frame, d.channel, clock.freq, points, clock.offset)
+  return c && { freq: clock.freq, ...c }
 }
