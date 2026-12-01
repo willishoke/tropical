@@ -114,9 +114,13 @@ def runRefusals : IO Bool := do
         (refE "ph" "phase"),
       "declared twice with different disciplines"),
     ("a discipline a patch cannot declare",
-      patch [paramDecl "pitch" ",\"discipline\":\"glide\"", phasor "ph" (pref "pitch")]
+      patch [paramDecl "pitch" ",\"discipline\":\"velocity\"", phasor "ph" (pref "pitch")]
         (refE "ph" "phase"),
       "is not declarable on a patch-bay param"),
+    ("a glided frequency (the phase would sweep by Δinc·τ)",
+      patch [paramDecl "pitch" ",\"discipline\":\"glide\"", phasor "ph" (pref "pitch")]
+        (refE "ph" "phase"),
+      "is a phasor frequency"),
     ("an anchor_clock",
       patch [paramDecl "pitch" ",\"discipline\":\"anchor_clock\"", phasor "ph" (pref "pitch")]
         (refE "ph" "phase"),
