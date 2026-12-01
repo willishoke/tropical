@@ -13,62 +13,86 @@
    {
     "op": "paramDecl",
     "name": "c0",
-    "value": 0
+    "value": 0,
+    "discipline": "glide",
+    "glide_dur_sec": 0.03
    },
    {
     "op": "paramDecl",
     "name": "c1",
-    "value": 0.8
+    "value": 0.8,
+    "discipline": "glide",
+    "glide_dur_sec": 0.03
    },
    {
     "op": "paramDecl",
     "name": "c2",
-    "value": 0.5
+    "value": 0.5,
+    "discipline": "glide",
+    "glide_dur_sec": 0.03
    },
    {
     "op": "paramDecl",
     "name": "c3",
-    "value": 0.9
+    "value": 0.9,
+    "discipline": "glide",
+    "glide_dur_sec": 0.03
    },
    {
     "op": "paramDecl",
     "name": "c4",
-    "value": 0.2
+    "value": 0.2,
+    "discipline": "glide",
+    "glide_dur_sec": 0.03
    },
    {
     "op": "paramDecl",
     "name": "c5",
-    "value": 0.4
+    "value": 0.4,
+    "discipline": "glide",
+    "glide_dur_sec": 0.03
    },
    {
     "op": "paramDecl",
     "name": "c6",
-    "value": 0
+    "value": 0,
+    "discipline": "glide",
+    "glide_dur_sec": 0.03
    },
    {
     "op": "paramDecl",
     "name": "c7",
-    "value": -0.4
+    "value": -0.4,
+    "discipline": "glide",
+    "glide_dur_sec": 0.03
    },
    {
     "op": "paramDecl",
     "name": "c8",
-    "value": -0.2
+    "value": -0.2,
+    "discipline": "glide",
+    "glide_dur_sec": 0.03
    },
    {
     "op": "paramDecl",
     "name": "c9",
-    "value": -0.9
+    "value": -0.9,
+    "discipline": "glide",
+    "glide_dur_sec": 0.03
    },
    {
     "op": "paramDecl",
     "name": "c10",
-    "value": -0.5
+    "value": -0.5,
+    "discipline": "glide",
+    "glide_dur_sec": 0.03
    },
    {
     "op": "paramDecl",
     "name": "c11",
-    "value": -0.8
+    "value": -0.8,
+    "discipline": "glide",
+    "glide_dur_sec": 0.03
    },
    {
     "op": "paramDecl",
@@ -79,12 +103,16 @@
    {
     "op": "paramDecl",
     "name": "depth",
-    "value": 0.6
+    "value": 0.6,
+    "discipline": "glide",
+    "glide_dur_sec": 0.03
    },
    {
     "op": "paramDecl",
     "name": "level",
-    "value": 0.2
+    "value": 0.2,
+    "discipline": "glide",
+    "glide_dur_sec": 0.03
    },
    {
     "op": "instanceDecl",
