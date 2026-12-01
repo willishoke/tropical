@@ -47,11 +47,24 @@ private def checkShape (plan : Tropical.Plan.FlatPlan) (k : KernelType) :
     if p.elem != .f64 || p.shape != #[] || p.role != some .param then
       return some s!"param port is {p.describe}"
   for d in plan.paramDisciplines do
-    match paramPorts.find? (·.name == paramPrefix ++ d.name) with
-    | none => return some s!"discipline '{d.name}' names no param input"
+    -- A glided param has no input of its own: its target companion carries
+    -- the discipline, naming it as `base` (`Kernel.glideTarget`).
+    let carrier := if d.discipline == "glide" then glideTarget d.name else paramPrefix ++ d.name
+    match paramPorts.find? (·.name == carrier) with
+    | none => return some s!"discipline '{d.name}' names no param input ({carrier})"
     | some p =>
       if (p.discipline.map (·.discipline)) != some d.discipline then
         return some s!"param '{d.name}' carries discipline {(p.discipline.map (·.discipline)).getD "none"}, plan says {d.discipline}"
+      if d.discipline == "glide" && (p.discipline.bind (·.base)) != some d.name then
+        return some s!"glide '{d.name}' is carried on {carrier} without naming it as its base"
+      if d.discipline == "glide" && (paramPorts.any (·.name == paramPrefix ++ d.name)) then
+        return some s!"glide '{d.name}' has an input of its own"
+  for p in paramPorts do
+    if p.discipline.isSome then
+      let named := plan.paramDisciplines.any fun d =>
+        (if d.discipline == "glide" then glideTarget d.name else paramPrefix ++ d.name) == p.name
+      unless named do
+        return some s!"param input {p.name} carries a discipline the plan's table does not"
   let some out := k.outputs[0]? | return some "no outputs"
   if k.outputs.size != 1 || out.name != outName || out.elem != .f64
       || out.shape != #[frames, plan.outputChannelCount] then

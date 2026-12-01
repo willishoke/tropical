@@ -124,7 +124,19 @@ structure Discipline where
   companions : Array String := #[]
   /-- An anchor's clock: the velocity param its phasor's clock reads. -/
   clock : Option String := none
+  /-- A glide's control: the param a host writes, which has no input of its
+      own. A glide is carried on its target companion `param:<base>#v1`
+      (`glideTarget`), the one input whose raw write is the knob's value. -/
+  base : Option String := none
 deriving Repr, Inhabited
+
+/-- The input that carries glided param `base`'s discipline: its target
+    companion. A glided param has no input of its own (its inputs are the
+    `#v0`, `#v1`, `#t0` and `#t0#u*` companions), so the kernel type names
+    the control there, with `base`. A host that does not read disciplines
+    and writes this input raw jumps to the value, as an undisciplined write
+    does. -/
+def glideTarget (base : String) : String := s!"param:{base}#v1"
 
 /-- One named, shaped, typed value at the port. `default` is the seed a host
     writes before the first call; a `JsonNumber` keeps the plan's lexical
@@ -197,10 +209,19 @@ def channelNames (plan : FlatPlan) : Array String := Id.run do
         names := names.set! sink.target (plan.slotNames[slot]?.getD "")
   return names
 
-private def disciplineOf (plan : FlatPlan) (base : String) : Option Discipline :=
-  (plan.paramDisciplines.find? (·.name == base)).map fun d =>
-    { discipline := d.discipline, glideDurSec := d.glideDurSec,
-      companions := d.companions, clock := d.clock }
+/-- The discipline input `slotName` carries: the plan's entry for its own
+    name, or the glide whose target companion it is (`glideTarget`). -/
+private def disciplineOf (plan : FlatPlan) (slotName : String) : Option Discipline :=
+  let base := (slotName.drop paramPrefix.length).toString
+  match plan.paramDisciplines.find? (·.name == base) with
+  | some d =>
+    some { discipline := d.discipline, glideDurSec := d.glideDurSec,
+           companions := d.companions, clock := d.clock }
+  | none =>
+    (plan.paramDisciplines.find? fun d =>
+        d.discipline == "glide" && glideTarget d.name == slotName).map fun d =>
+      { discipline := d.discipline, glideDurSec := d.glideDurSec,
+        companions := d.companions, base := some d.name }
 
 /-- The element type of a port of format `f`, with `float` realized at
     `float`. -/
@@ -282,14 +303,13 @@ def ofPlan (plan : FlatPlan) (frames : Nat) (float : FloatFormat := .f64) :
   let mut inputs : Array Port := #[tau]
   for i in paramSlotIndices plan do
     let slotName := plan.slotNames[i]!
-    let base := (slotName.drop paramPrefix.length).toString
     let default ← match plan.slotDefaults[i]? with
       | none => pure none
       | some (.num n) => pure (some n)
       | some other =>
         throw s!"Kernel: slot '{slotName}' default is not a number: {other.compress}"
     let fmt := (plan.slotType? i).getD {}
-    let discipline := disciplineOf plan base
+    let discipline := disciplineOf plan slotName
     let default ← match float, fmt.kind.isInteger, default with
       | .f32, false, some n => some <$> binary32Default slotName n
       | _, _, d => pure d
@@ -321,6 +341,9 @@ def Discipline.toWire (d : Discipline) : Json :=
     else fields.push ("companions", toJson d.companions)
   let fields := match d.clock with
     | some c => fields.push ("clock", Json.str c)
+    | none => fields
+  let fields := match d.base with
+    | some b => fields.push ("base", Json.str b)
     | none => fields
   Json.mkObj fields.toList
 
@@ -402,7 +425,13 @@ def Discipline.ofWire (j : Json) : Except String Discipline := do
     | .ok _ => throw "Kernel.Discipline: clock must be a string"
   if (discipline == "anchor_clock") != clock.isSome then
     throw "Kernel.Discipline: a clock is declared exactly on an anchor_clock discipline"
-  return { discipline, glideDurSec, companions := strArr j "companions", clock }
+  let base ← match j.getObjVal? "base" with
+    | .ok (.str b) => pure (some b)
+    | .error _ => pure none
+    | .ok _ => throw "Kernel.Discipline: base must be a string"
+  if (discipline == "glide") != base.isSome then
+    throw "Kernel.Discipline: a base is declared exactly on a glide discipline"
+  return { discipline, glideDurSec, companions := strArr j "companions", clock, base }
 
 def Port.ofWire (j : Json) : Except String Port := do
   let name ← reqStr "Kernel.Port" j "name"
@@ -423,6 +452,9 @@ def Port.ofWire (j : Json) : Except String Port := do
   let discipline ← match j.getObjVal? "discipline" with
     | .ok d => some <$> Discipline.ofWire d
     | _ => pure none
+  if let some b := discipline.bind (·.base) then
+    unless name == glideTarget b do
+      throw s!"Kernel.Port '{name}': a glide of '{b}' is carried on its target companion '{glideTarget b}'"
   let fracBits := match j.getObjVal? "frac_bits" with
     | .ok (.num n) => if n.exponent == 0 && n.mantissa ≥ 0 then some n.mantissa.toNat else none
     | _ => none
