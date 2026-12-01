@@ -25,12 +25,13 @@
  */
 
 import { describe, test, expect, setDefaultTimeout } from 'bun:test'
-import { spawn, type ChildProcess } from 'node:child_process'
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { connect, type Socket } from 'node:net'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync, mkdtempSync } from 'node:fs'
 import { join, resolve, dirname } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
+import { WasmKernel, ParamWriter, kernelParams, type KernelManifest } from '../../web/runtime/index'
 
 // Each run spawns a full engine and compiles a patch through LLVM; give the
 // file integration-gate headroom, not unit-test headroom.
@@ -41,6 +42,9 @@ const repoRoot = resolve(__dirname, '../..')
 // The built binary, never `lake exe` (the lake wrapper's DYLD environment
 // shadows Homebrew's libLLVM by leaf name and the process dies at load).
 const frontendBin = resolve(repoRoot, 'lean/.lake/build/bin/frontend')
+const diffcliBin = process.env.TROPICAL_DIFFCLI
+  ? resolve(process.env.TROPICAL_DIFFCLI)
+  : resolve(repoRoot, 'lean/.lake/build/bin/diffcli')
 
 // ── Minimal socket client (the tui/scope/client.ts pattern) ────────────────
 // Control-plane replies wrap an inner {status,data} in result.content[0].text;
@@ -392,6 +396,74 @@ describe('param dispatch conformance (socket route ≡ engine route ≡ closed f
       expect(renderA.hex).toBe(renderB.hex)
     } finally {
       a.kill()
+      b.kill()
+    }
+  })
+})
+
+// ── A patch-bay glide: the native host ≡ the web ParamWriter ────────────────
+// `spline-voice` declares `"discipline": "glide"` on its control points. The
+// engine's `set_param` (C++ dispatch) and the browser's `ParamWriter` (on the
+// wasm kernel) take the same writes at the same frames: one that starts a
+// ramp, and one that interrupts it mid-ramp. Their companion slots must agree
+// bit for bit, and so must the audio the JIT and the wasm kernel then render.
+describe('patch-bay glide (native host ≡ web ParamWriter, JIT ≡ wasm)', () => {
+  test('a glide and its interruption move the same companions and play the same samples', async () => {
+    if (!existsSync(frontendBin))
+      throw new Error(`frontend binary missing: ${frontendBin} (run \`make lean\`)`)
+    const patchPath = resolve(repoRoot, 'web/patches/spline-voice.json')
+    const program = JSON.parse(readFileSync(patchPath, 'utf-8'))
+    const companions = ['c3#v0', 'c3#v1', 'c3#t0', 'c3#t0#u0', 'c3#t0#u1', 'c3#t0#u2', 'c3#t0#u3']
+      .map((n) => `param:${n}`)
+
+    // the wasm side: compile the same patch for the same 512-frame buffer
+    const dir = mkdtempSync(join(tmpdir(), 'glide-conform-'))
+    const wasmPath = join(dir, 'voice.wasm')
+    const cli = (args: string[]) => {
+      const r = spawnSync(diffcliBin, args, { cwd: repoRoot })
+      if (r.status !== 0) throw new Error(`diffcli ${args[0]}: ${r.stderr?.toString()}`)
+      return r.stdout.toString()
+    }
+    cli(['compile-wasm', patchPath, '--frames', '512', `--out=${wasmPath}`])
+    const manifest = JSON.parse(cli(['compile-kernel', patchPath, '--frames', '512'])) as KernelManifest
+    const k = await WasmKernel.instantiate(new Uint8Array(readFileSync(wasmPath)), manifest)
+    const writer = new ParamWriter(manifest)
+    const names = kernelParams(manifest).map((p) => p.name)
+
+    const b = new SocketEngineClient('glide')
+    try {
+      await b.call('load', { program })
+      await expect(readSlots(b, ['param:c3'])).rejects.toThrow(/unknown slot/)
+      // write A at 512: a ramp from the default
+      await b.call('debug_render', { frames: 1 })
+      await b.call('set_param', { name: 'c3', value: -0.7 })
+      writer.write(k, 'param:c3', -0.7, 512)
+      // write B at 1024, 512 frames into A's 1323-frame ramp
+      await b.call('debug_render', { frames: 1 })
+      const mid = await readSlots(b, companions)
+      await b.call('set_param', { name: 'c3', value: 0.9 })
+      const after = await readSlots(b, companions)
+      writer.write(k, 'param:c3', 0.9, 1024)
+      const web = companions.map((n) => k.getParam(names.indexOf(n)))
+      expect(mid[1]).toBe(-0.7)
+      expect(after[1]).toBe(0.9)
+      expect(after[2]).toBe(1024)
+      expect(after[0]).not.toBe(mid[0]) // v0 moved to A's ramp at 1024
+      expect(web.map((v) => Object.is(v, 0) ? 0 : v)).toEqual(after)
+
+      // the audio from the write on: the JIT's observation kernel (the vca
+      // slot, channel 0's source) against the wasm kernel's channel 0
+      const span = 2048
+      const jit = (await b.call('render_window', { start: 1024, count: span, slots: ['vca.out'] })).values[0] as number[]
+      k.seek(1024)
+      const out = k.render(span)
+      const channels = k.outputChannelCount
+      let mismatch = -1
+      for (let i = 0; i < span; i++) if (out[i * channels]! !== jit[i]) { mismatch = i; break }
+      expect(mismatch).toBe(-1)
+      // and the ramp moved what plays
+      expect(jit.some((v, i) => v !== 0 && Math.abs(v) > 1e-6 && i > 0)).toBe(true)
+    } finally {
       b.kill()
     }
   })

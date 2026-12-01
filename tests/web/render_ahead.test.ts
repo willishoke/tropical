@@ -32,7 +32,7 @@ import { readFileSync, writeFileSync, existsSync, mkdtempSync, rmSync } from 'fs
 import { join, resolve, dirname } from 'path'
 import { tmpdir } from 'os'
 import { fileURLToPath } from 'url'
-import { WasmKernel, ParamWriter, type KernelManifest } from '../../web/runtime/index'
+import { WasmKernel, ParamWriter, kernelParams, type KernelManifest } from '../../web/runtime/index'
 import { RENDER_AHEAD_DEFAULTS, RenderAhead } from '../../web/worker/render_ahead'
 import { cycleCurve } from '../../web/worker/curve'
 import {
@@ -79,7 +79,7 @@ function compileRaw(slug: string): string {
   const name = `${slug}-raw`
   if (existsSync(join(scratch, `${name}.manifest.json`))) return name
   const patch = JSON.parse(readFileSync(join(repoRoot, 'web/patches', `${slug}.json`), 'utf-8'))
-  for (const d of patch.body.decls) if (d.op === 'paramDecl') delete d.discipline
+  for (const d of patch.body.decls) if (d.op === 'paramDecl') { delete d.discipline; delete d.glide_dur_sec }
   const src = join(scratch, `${name}.json`)
   writeFileSync(src, JSON.stringify(patch))
   const w = spawnSync([diffcli, 'compile-wasm', src, `--out=${join(scratch, `${name}.wasm`)}`, '--frames', '128'], { cwd: repoRoot })
@@ -330,6 +330,47 @@ describe('render-ahead playout (virtual time, no audio device)', () => {
     if (knobRows.length === 0) return
     console.log(['', '| patch | write | where | steady-state max step | raw: max step around the splice | anchored: max step around the splice |',
       '|---|---|---|---|---|---|', ...knobRows, ''].join('\n'))
+  })
+
+  // A control point is glided (`"discipline": "glide"`, 30 ms): a slider's
+  // ~60 writes a second land one per splice, each re-anchoring the ramp at
+  // its splice frame, so the output never steps beyond the patch's own
+  // largest step. The same burst on the patch compiled raw zippers.
+  test('spline-voice: a 60-per-second burst on a glided control point does not step; raw does', async () => {
+    const slug = 'spline-voice', dur = 4000
+    const glided = await load(slug)
+    expect(glided.m.inputs.find((p) => p.name === 'param:c3#v1')?.discipline?.discipline).toBe('glide')
+    const raw = await loadFrom(scratch, compileRaw(slug))
+    // a seeded flick: 60 writes a second for 2 s, each to anywhere in the
+    // knob's range
+    let seed = 7
+    const rand = () => (seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31
+    const burst = Array.from({ length: 120 }, (_, i) => ({
+      at: 1000 + (i * 1000) / 60,
+      msg: { type: 'param' as const, name: 'param:c3', value: 2 * rand() - 1 },
+    }))
+    const sim = (k: WasmKernel, m: KernelManifest, controls?: typeof burst) => simulate({
+      variant: 'ahead', deviceFrames: DEVICE_FRAMES, audio: audioOf(slug),
+      durationMs: dur, kernel: k, manifest: m, ...(controls ? { controls } : {}) })
+    // The patch's own largest step with the control held anywhere in its
+    // range: the output is affine in a control point, so its ends bound it.
+    const c3 = kernelParams(raw.m).findIndex((p) => p.name === 'param:c3')
+    let normal = 0
+    for (const v of [raw.m.inputs.find((p) => p.name === 'param:c3')!.default!, -1, 1]) {
+      const r = await loadFrom(scratch, compileRaw(slug))
+      r.k.setParam(c3, v)
+      normal = Math.max(normal, maxStep((await sim(r.k, r.m)).out))
+    }
+    const g = await sim(glided.k, glided.m, burst)
+    const r = await sim(raw.k, raw.m, burst)
+    expect(g.splices.length).toBeGreaterThan(60) // the writes did land, splice by splice
+    console.log(`  spline-voice c3 burst, 60 writes/s: largest step glided ${maxStep(g.out).toExponential(3)}, raw ${maxStep(r.out).toExponential(3)}, steady ${normal.toExponential(3)}`)
+    expect(maxStep(g.out)).toBeLessThanOrEqual(normal)
+    expect(maxStep(r.out)).toBeGreaterThan(normal)
+    // (the envelope's closed gate is silence, so zero-filled quanta say
+    // nothing here: '—')
+    row(slug, 'c3 burst, 60 writes/s for 2 s, raw', 'render-ahead', '—', '—', (maxStep(r.out) / normal).toFixed(2))
+    row(slug, 'c3 burst, 60 writes/s for 2 s, glide 30 ms', 'render-ahead', '—', '—', (maxStep(g.out) / normal).toFixed(2))
   })
 
   // A tap is an observation channel: the cutoff tap of spectral-filter-fm
