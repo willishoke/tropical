@@ -76,6 +76,32 @@ double signed_sample_delta(uint64_t now, uint64_t then)
     : -static_cast<double>(then - now);
 }
 
+// A glide's value `elapsed` samples into its ramp, op for op as the kernel
+// evaluates it: `v0 + (v1 − v0)·(s·s·(3 − 2s))`, `s = clamp(elapsed/dur, 0, 1)`,
+// every product and sum rounded on its own. The kernel never fuses a multiply
+// into an add (no `contract` flag, no `fmuladd`), and the default
+// `-ffp-contract=on` would fuse `v0 + delta·smooth` and `3 − 2s` here, moving
+// the re-anchored start an ulp off the kernel's ramp (caught by the web
+// differential, tests/web/param_dispatch_conformance.test.ts).
+#if defined(__GNUC__) && !defined(__clang__)
+__attribute__((optimize("fp-contract=off")))
+#endif
+double glide_value(double v0, double v1, double elapsed, double dur)
+{
+#if defined(__clang__)
+#pragma clang fp contract(off)
+#endif
+  const double r = elapsed / dur;
+  const double s = r < 0.0 ? 0.0 : (r > 1.0 ? 1.0 : r);
+  const double square = s * s;
+  const double twice = 2.0 * s;
+  const double shoulder = 3.0 - twice;
+  const double smooth = square * shoulder;
+  const double delta = v1 - v0;
+  const double ramp = delta * smooth;
+  return v0 + ramp;
+}
+
 // The kernel's f64 → i64 conversion (`llvm.fptosi.sat.i64.f64`): truncate
 // toward zero, saturate, NaN → 0.
 int64_t trunc_sat_i64(double x)
@@ -1210,9 +1236,7 @@ ParamDispatchResult FlatRuntime::dispatch_param_sync_locked(
     const double elapsed = exact_t0_available
       ? signed_sample_delta(sample_index, exact_t0)
       : now - t0;
-    const double r = elapsed / dur;
-    const double s = r < 0.0 ? 0.0 : (r > 1.0 ? 1.0 : r);
-    write(v0i, v0 + (v1 - v0) * (s * s * (3.0 - 2.0 * s)));
+    write(v0i, glide_value(v0, v1, elapsed, dur));
     write(v1i, value);
     write(t0i, now);
     write_u64_limbs(state, name + "#t0", sample_index);
