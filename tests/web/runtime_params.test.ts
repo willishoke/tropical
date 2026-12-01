@@ -16,7 +16,7 @@ import { writeFileSync, readFileSync, mkdtempSync } from 'fs'
 import { tmpdir } from 'os'
 import { join, resolve, dirname } from 'path'
 import { fileURLToPath } from 'url'
-import { WasmKernel, ParamWriter, kernelParams, type KernelManifest } from '../../web/runtime/index'
+import { WasmKernel, ParamWriter, kernelParams, controlPort, type KernelManifest } from '../../web/runtime/index'
 
 setDefaultTimeout(120_000)
 
@@ -193,5 +193,222 @@ describe('ParamWriter', () => {
     expect(writer.check('param:master.velocity')).toContain("discipline 'velocity'")
     expect(writer.check('param:nope.value')).toContain('no param input')
     expect(() => writer.write(k, 'param:master.velocity', 2, 0)).toThrow(/velocity/)
+  })
+})
+
+// ── glide (design/host-param-dispatch.md, `glide` and "Patch-bay params") ────
+//
+// A patch-bay param declared `"discipline": "glide"` is read by the kernel as
+// a closed-form ramp of τ over its companions; the writer re-anchors it at
+// the write frame. A slow voice (55 Hz) keeps the wave's own per-sample steps
+// small, so a raw control-point jump stands far above them.
+
+const GLIDE_SEC = 0.03
+const glidePatch = (opts: { discipline?: string; extra?: Record<string, unknown> } = {}) => {
+  const glide = opts.discipline === undefined
+    ? { discipline: 'glide', glide_dur_sec: GLIDE_SEC }
+    : opts.discipline === 'raw' ? {} : { discipline: opts.discipline }
+  return {
+    schema: 'tropical_program_2', name: 'glide_voice',
+    body: { op: 'block', decls: [
+      { op: 'paramDecl', name: 'pitch', value: 55 },
+      { op: 'paramDecl', name: 'c3', value: 0.2, ...glide, ...(opts.extra ?? {}) },
+      { op: 'paramDecl', name: 'level', value: 0.5, ...glide },
+      { op: 'instanceDecl', name: 'ph', program: 'ClockPhasor',
+        inputs: { clk: { op: 'clock' }, freq: { op: 'param', name: 'pitch' } } },
+      { op: 'instanceDecl', name: 'wave', program: 'PeriodicCatmullRom8', inputs: {
+        phase: { op: 'toInt', args: [{ op: 'mul', args: [{ op: 'ref', instance: 'ph', output: 'phase' }, 4294967296] }] },
+        c0: 0, c1: 0.5, c2: 0.6, c3: { op: 'param', name: 'c3' }, c4: -0.1, c5: -0.5, c6: -0.4, c7: -0.2 } },
+      // `level` is read through an expression: the glide is the param's, so
+      // every read of it ramps.
+      { op: 'instanceDecl', name: 'vca', program: 'VCA', inputs: {
+        audio: { op: 'ref', instance: 'wave', output: 'out' },
+        cv: { op: 'mul', args: [{ op: 'param', name: 'level' }, 2] } } },
+    ], assigns: [{ op: 'outputAssign', name: 'dac.out', expr: { op: 'ref', instance: 'vca', output: 'out' } }] },
+  }
+}
+
+function maxAbsStep(x: Float64Array): number {
+  let m = 0
+  for (let i = 1; i < x.length; i++) m = Math.max(m, Math.abs(x[i]! - x[i - 1]!))
+  return m
+}
+
+function firstDiffF64(a: Float64Array, b: Float64Array): number {
+  const n = Math.min(a.length, b.length)
+  for (let i = 0; i < n; i++) if (!Object.is(a[i], b[i])) return i
+  return a.length === b.length ? -1 : n
+}
+
+describe('ParamWriter: glide', () => {
+  const dur = Math.round(GLIDE_SEC * 44100) // 1323 frames
+  const window = (k: WasmKernel, frame: number, n: number) => { k.seek(frame); return k.render(n).slice() }
+
+  test('a glided write is continuous at its frame and reaches its target; a raw write steps', async () => {
+    const { k, manifest } = await load(glidePatch())
+    const names = kernelParams(manifest).map((p) => p.name)
+    // The glided param has no input of its own; its target companion carries
+    // the discipline and names it as `base`.
+    expect(names).not.toContain('param:c3')
+    const carrier = manifest.inputs.find((p) => p.name === 'param:c3#v1')!
+    expect(carrier.discipline).toEqual({
+      discipline: 'glide', glide_dur_sec: GLIDE_SEC, base: 'c3',
+      companions: ['c3#v0', 'c3#v1', 'c3#t0', 'c3#t0#u0', 'c3#t0#u1', 'c3#t0#u2', 'c3#t0#u3'] })
+    expect(controlPort(manifest, 'param:c3')).toBe(carrier)
+    expect(controlPort(manifest, 'param:c3')!.default).toBe(0.2)
+    const writer = new ParamWriter(manifest)
+    expect(writer.check('param:c3')).toBeNull()
+    expect(writer.check('param:level')).toBeNull()
+    expect(writer.check('param:c3#v1')).toContain('discipline companion')
+
+    // At rest the ramp is its value: the glided kernel plays the raw one bit
+    // for bit.
+    const raw = await load(glidePatch({ discipline: 'raw' }))
+    const c3 = kernelParams(raw.manifest).findIndex((p) => p.name === 'param:c3')
+    // ~265 days in (the start is exact on the integer rail), at the frame of
+    // one cycle where the control point weighs most, so a raw write shows
+    const start = 2 ** 40 + 12_345, cycle = Math.ceil(44100 / 55)
+    const r0 = window(raw.k, start, cycle)
+    raw.k.setParam(c3, -0.9)
+    const r1 = window(raw.k, start, cycle)
+    raw.k.setParam(c3, 0.2)
+    let best = 1
+    for (let i = 1; i < cycle; i++) if (Math.abs(r1[i]! - r0[i]!) > Math.abs(r1[best]! - r0[best]!)) best = i
+    const now = start + best
+    const pre = 64, n = pre + dur + 2048
+    const restG = window(k, now - pre, n), restR = window(raw.k, now - pre, n)
+    expect(firstDiffF64(restG, restR)).toBe(-1)
+    const normal = maxAbsStep(restR)
+
+    writer.write(k, 'param:c3', -0.9, now)
+    const glided = window(k, now - pre, n)
+    // the frame the write lands on plays what it played before; the next moves
+    expect(Object.is(glided[pre], restG[pre])).toBe(true)
+    expect(glided[pre + 1]).not.toBe(restG[pre + 1])
+    // the ramp ends at its target: from now + dur the kernel is the raw one
+    // with the control at the ramp's end `v0 + (v1 − v0)` (the closed form
+    // at s = 1, within an ulp of -0.9), bit for bit, and not before
+    const names2 = kernelParams(manifest).map((p) => p.name)
+    const v0 = k.getParam(names2.indexOf('param:c3#v0')), v1 = k.getParam(names2.indexOf('param:c3#v1'))
+    expect(v1).toBe(-0.9)
+    const end = v0 + (v1 - v0)
+    expect(Math.abs(end - -0.9)).toBeLessThanOrEqual(2 ** -52)
+    raw.k.setParam(c3, end)
+    const settled = window(raw.k, now - pre, n)
+    expect(firstDiffF64(glided.subarray(pre + dur), settled.subarray(pre + dur))).toBe(-1)
+    expect(firstDiffF64(glided.subarray(pre, pre + dur), settled.subarray(pre, pre + dur))).not.toBe(-1)
+    raw.k.setParam(c3, -0.9)
+    const target = window(raw.k, now - pre, n)
+    // no step on the way beyond the wave's own at either end value; the same
+    // write done raw adds a step at its frame far above it
+    const glideStep = maxAbsStep(glided)
+    const bound = Math.max(normal, maxAbsStep(target))
+    const rawStep = Math.abs((target[pre]! - restR[pre - 1]!) - (restR[pre]! - restR[pre - 1]!))
+    console.log(`  glide: largest step ${glideStep.toExponential(3)} (steady ${bound.toExponential(3)}); raw write adds ${rawStep.toExponential(3)} at its frame`)
+    expect(glideStep).toBeLessThanOrEqual(bound)
+    expect(rawStep).toBeGreaterThan(10 * bound)
+  })
+
+  test('a write that interrupts a glide departs from where the ramp is', async () => {
+    const { k, manifest } = await load(glidePatch())
+    const writer = new ParamWriter(manifest)
+    const names = kernelParams(manifest).map((p) => p.name)
+    const get = (name: string) => k.getParam(names.indexOf(name))
+    const n1 = 7_777_777, gap = 400, n2 = n1 + gap
+    const span = gap + dur + 1024
+    const rest = window(k, n1, span)
+    writer.write(k, 'param:c3', -0.9, n1)
+    const v0 = get('param:c3#v0')
+    const a = window(k, n1, span) // A alone
+    writer.write(k, 'param:c3', 0.95, n2) // B, mid-ramp
+    // v0 is A's ramp at n2, in the kernel's arithmetic
+    const s = gap / (GLIDE_SEC * 44100)
+    expect(get('param:c3#v0')).toBe(v0 + (-0.9 - v0) * (s * s * (3 - 2 * s)))
+    expect(get('param:c3#v1')).toBe(0.95)
+    expect(get('param:c3#t0')).toBe(n2)
+    // the start sample's exact 16-bit limbs, little-endian
+    expect([0, 1, 2, 3].map((i) => get(`param:c3#t0#u${i}`)))
+      .toEqual([n2 & 0xffff, Math.floor(n2 / 65536) & 0xffff, 0, 0])
+    // What plays: A's frames up to the write (final once played, as under
+    // render-ahead), then B's from n2. At n2 the two agree bit for bit.
+    const ab = window(k, n1, span)
+    expect(Object.is(ab[gap], a[gap])).toBe(true)
+    expect(firstDiffF64(ab.subarray(gap), a.subarray(gap))).toBeGreaterThan(0)
+    const played = new Float64Array(span)
+    played.set(a.subarray(0, gap))
+    played.set(ab.subarray(gap), gap)
+    const bound = Math.max(maxAbsStep(rest), maxAbsStep(a))
+    console.log(`  interrupted glide: largest step ${maxAbsStep(played).toExponential(3)} (uninterrupted ${bound.toExponential(3)})`)
+    expect(maxAbsStep(played)).toBeLessThanOrEqual(bound)
+  })
+
+  test('the writer refuses a glide it cannot apply, when it is built', async () => {
+    const { k, manifest } = await load(glidePatch())
+    const edit = (f: (d: Record<string, unknown>, m: KernelManifest) => void) => {
+      const m = structuredClone(manifest) as KernelManifest
+      f(m.inputs.find((p) => p.name === 'param:c3#v1')!.discipline as Record<string, unknown>, m)
+      return m
+    }
+    expect(() => new ParamWriter(edit((d) => { delete d.base }))).toThrow(/base is declared exactly on a glide/)
+    expect(() => new ParamWriter(edit((d) => { d.base = 'level' }))).toThrow(/carried on its target companion 'param:level#v1'/)
+    expect(() => new ParamWriter(edit((d) => { delete d.glide_dur_sec }))).toThrow(/positive glide_dur_sec/)
+    expect(() => new ParamWriter(edit((d) => { d.glide_dur_sec = 0 }))).toThrow(/positive glide_dur_sec/)
+    expect(() => new ParamWriter(edit((_, m) => { m.inputs = m.inputs.filter((p) => p.name !== 'param:c3#t0#u2') })))
+      .toThrow(/all four exact start limbs/)
+    expect(() => new ParamWriter(edit((_, m) => { m.inputs = m.inputs.filter((p) => p.name !== 'param:c3#v0') })))
+      .toThrow(/#v0, #v1 and #t0 companions/)
+    expect(() => new ParamWriter(edit((_, m) => {
+      m.inputs.find((p) => p.name === 'param:pitch')!.discipline = { discipline: 'anchor', base: 'pitch' }
+    }))).toThrow(/base is declared exactly on a glide/)
+    // a non-finite target is refused, not written
+    expect(() => new ParamWriter(manifest).write(k, 'param:c3', NaN, 0)).toThrow(/not a finite number/)
+  })
+
+  test('a patch-bay glide is refused where it cannot be the param ramping', () => {
+    const compile = (patch: unknown) => {
+      const path = join(dir, `${Math.random().toString(36).slice(2)}.json`)
+      writeFileSync(path, JSON.stringify(patch))
+      const r = spawnSync([diffcli, 'compile-kernel', path], { cwd: repoRoot })
+      return { ok: r.exitCode === 0, err: r.stderr.toString() + r.stdout.toString().slice(0, 2000) }
+    }
+    const withDecls = (f: (decls: any[]) => void) => {
+      const p = glidePatch() as any
+      f(p.body.decls)
+      return p
+    }
+    expect(compile(glidePatch()).ok).toBe(true)
+    // a frequency: the phase is inc·τ, so a ramped increment sweeps it
+    expect(compile(withDecls((d) => { Object.assign(d[0], { discipline: 'glide' }) })).err)
+      .toContain("param 'pitch' is declared glide but input 'ph.freq' (ClockPhasor) is a phasor frequency")
+    // even through an expression into the frequency input
+    expect(compile(withDecls((d) => {
+      Object.assign(d[0], { discipline: 'glide' })
+      d[3].inputs.freq = { op: 'mul', args: [{ op: 'param', name: 'pitch' }, 2] }
+    })).err).toContain('is a phasor frequency')
+    // an integer param is written raw
+    expect(compile(withDecls((d) => { Object.assign(d[1], { type: 'int32', frac_bits: 16 }) })).err)
+      .toContain("param 'c3' is declared glide but is int32")
+    // the ramp length is a positive number of seconds, and only a glide's
+    expect(compile(glidePatch({ extra: { glide_dur_sec: 0 } })).err).toContain('glide_dur_sec must be a positive number')
+    expect(compile(glidePatch({ extra: { glide_dur_sec: -0.01 } })).err).toContain('glide_dur_sec must be a positive number')
+    expect(compile(glidePatch({ extra: { glide_dur_sec: '30ms' } })).err).toContain('glide_dur_sec must be a positive number')
+    expect(compile(withDecls((d) => { Object.assign(d[0], { glide_dur_sec: 0.01 }) })).err)
+      .toContain("glide_dur_sec is the ramp length of a glide; it declares discipline 'raw'")
+    // the companions are the host's
+    expect(compile(withDecls((d) => { d[4].inputs.c7 = { op: 'param', name: 'c3#v1' } })).err)
+      .toContain("reads its glide companion 'c3#v1'")
+    expect(compile(withDecls((d) => { d.unshift({ op: 'paramDecl', name: 'c3#t0', value: 0 }) })).err)
+      .toContain("its glide companion 'c3#t0' is also declared as a param")
+    // an array literal lifts the wire into its own program, out of reach
+    expect(compile(withDecls((d) => {
+      d[4].inputs.c7 = { op: 'index', args: [[{ op: 'param', name: 'c3' }, 0.5], 0] }
+    })).err).toContain('reads it through a wire with an array literal')
+    // two declarations that disagree on the ramp
+    expect(compile(withDecls((d) => {
+      d.splice(3, 0, { op: 'paramDecl', name: 'c3', value: 0.2, discipline: 'glide', glide_dur_sec: 0.05 })
+    })).err).toContain('declared twice with different disciplines (glide over 0.03 s, then glide over 0.05 s)')
+    // a glided param nothing reads is raw until wired: no companions
+    const unread = withDecls((d) => { d[4].inputs.c3 = 0.2 })
+    expect(compile(unread).ok).toBe(true)
   })
 })

@@ -7,7 +7,7 @@
 export type { KernelManifest, KernelPort, KernelElem, KernelRole, FloatFormat } from './manifest.js'
 export {
   kernelFrames, kernelParams, kernelOutputChannelCount, kernelOutputWordScale,
-  kernelOutputElemBytes, kernelFloatFormat,
+  kernelOutputElemBytes, kernelFloatFormat, controlPort,
   encodeWord, wordValue, isWordPort, wordRangeError, binary32RangeError, paramRangeError,
   MAX_KERNEL_OUTPUT_CHANNELS, CLOCK_FRAC_BITS, TAU_ELEM,
 } from './manifest.js'

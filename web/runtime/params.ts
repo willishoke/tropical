@@ -4,7 +4,7 @@
  *
  * A host never picks a write verb: each param input of `tropical_kernel_1`
  * carries its discipline, and a write dispatches on it. This writer
- * implements the two disciplines a param port declares on itself:
+ * implements three:
  *
  *   - `raw` (or no discipline): write the value.
  *   - `anchor` / `anchor_clock`: a frequency whose phase is `inc·C + φ`, `C`
@@ -14,25 +14,36 @@
  *     alone jumps the phase by `Δinc·C`; the write bumps the `#phase`
  *     companion by exactly that jump, in the kernel's own integer
  *     arithmetic, so the waveform stays continuous.
+ *   - `glide`: the kernel reads the param as a closed-form ramp of τ,
+ *     `v0 + (v1 − v0)·s²(3 − 2s)`, `s = clamp((n − t0)/(dur·rate), 0, 1)`.
+ *     A write re-anchors it at frame `now`: `v0` takes the ramp's value at
+ *     `now` (evaluated as the kernel evaluates it, bit for bit), `v1` the
+ *     target, `t0` `now`. The kernel at `now` plays what it played before
+ *     the write, and a glide interrupted mid-ramp departs from where it
+ *     was. A glided param has no input of its own; its discipline rides on
+ *     its target companion `param:<base>#v1` and names the param as `base`,
+ *     and a write names the param (`param:<base>`).
  *
- * `glide` and `velocity` are known but not written here: a write to one is
- * refused by name. A discipline outside the five is refused when the writer
- * is built. An integer param (an `i32`/`i64` word with `frac_bits`) is
- * written raw only: an anchor's `#phase` companion is an f64 slot, and the
- * compiler never attaches the discipline to an integer port; a manifest
- * that did is refused here rather than written wrong, and so is a value outside an
- * integer param's format (its word would saturate). An `f32` param (a
+ * `velocity` is known but not written here: a write to one is refused by
+ * name. A discipline outside the five is refused when the writer is built.
+ * An integer param (an `i32`/`i64` word with `frac_bits`) is written raw
+ * only: an anchor's `#phase` and a glide's companions are f64 slots, and the
+ * compiler never attaches a discipline to an integer port; a manifest that
+ * did is refused here rather than written wrong, and so is a value outside
+ * an integer param's format (its word would saturate). An `f32` param (a
  * binary32 artifact) is likewise written raw only, and a value past the
- * binary32 range is refused rather than written as an infinity. A glide's discipline is declared on a base
- * name that has no port of its own (its ports are the `#v0/#v1/#t0` companions),
- * so a host reading only the kernel type cannot see it; the player does not
- * guess one.
+ * binary32 range is refused rather than written as an infinity.
  */
 import type { KernelManifest, KernelPort } from './manifest.js'
 import { isWordPort, kernelParams, paramRangeError } from './manifest.js'
 import type { WasmKernel } from './kernel.js'
 
-type PortDiscipline = { discipline: string; companions?: string[]; clock?: string }
+type PortDiscipline = { discipline: string; glide_dur_sec?: number; companions?: string[]; clock?: string; base?: string }
+
+/** A glided param's companion inputs (port indices) and its ramp length in
+ *  seconds. `limbs` are the start sample's four exact 16-bit limbs, or
+ *  `null` in a kernel that reads the scalar `t0` instead. */
+type Glide = { v0: number; v1: number; t0: number; limbs: number[] | null; durSec: number }
 
 const KNOWN_DISCIPLINES = ['raw', 'glide', 'anchor', 'anchor_clock', 'velocity']
 
@@ -81,6 +92,7 @@ export class ParamWriter {
   private readonly disciplines = new Map<string, PortDiscipline>()
   private readonly words = new Set<string>()
   private readonly binary32 = new Set<string>()
+  private readonly glides = new Map<string, Glide>()
   private readonly ports: KernelPort[]
 
   constructor(private readonly manifest: KernelManifest) {
@@ -104,11 +116,40 @@ export class ParamWriter {
           || origin === undefined || !this.index.has(`param:${origin}`))
         throw new RangeError(`param '${name}': anchor clock '${d.clock}' is not a velocity param with an origin companion in this kernel`)
     }
+    for (const [name, d] of this.disciplines) {
+      if ((d.discipline === 'glide') !== (d.base !== undefined))
+        throw new RangeError(`param '${name}': a base is declared exactly on a glide discipline`)
+      if (d.discipline !== 'glide') continue
+      const base = d.base!
+      const control = `param:${base}`
+      if (typeof base !== 'string' || name !== `${control}#v1`)
+        throw new RangeError(`param '${name}': a glide of '${String(base)}' is carried on its target companion '${control}#v1'`)
+      if (this.index.has(control) || this.glides.has(control))
+        throw new RangeError(`param '${control}' is glided and also has an input of its own`)
+      const durSec = d.glide_dur_sec
+      if (typeof durSec !== 'number' || !Number.isFinite(durSec) || durSec <= 0)
+        throw new RangeError(`param '${control}': a glide needs a positive glide_dur_sec, got ${String(durSec)}`)
+      const at = (suffix: string) => this.index.get(`${control}${suffix}`)
+      const v0 = at('#v0'), t0 = at('#t0')
+      if (v0 === undefined || t0 === undefined)
+        throw new RangeError(`param '${control}': a glide needs its #v0, #v1 and #t0 companions in this kernel`)
+      const limbs = [0, 1, 2, 3].map((i) => at(`#t0#u${i}`))
+      const exact = limbs.every((l) => l !== undefined)
+      if (!exact && limbs.some((l) => l !== undefined))
+        throw new RangeError(`param '${control}': a glide has all four exact start limbs (#t0#u0…#t0#u3) or none`)
+      this.glides.set(control, { v0, v1: this.index.get(name)!, t0, limbs: exact ? (limbs as number[]) : null, durSec })
+    }
   }
 
   /** The disciplines this writer can apply to `name` (a `param:` slot name),
    *  or the reason it cannot. */
   check(name: string): string | null {
+    const g = this.glides.get(name)
+    if (g) {
+      const touched = [g.v0, g.v1, g.t0, ...(g.limbs ?? [])].map((j) => this.ports[j]!)
+      const typed = touched.find((p) => this.words.has(p.name) || this.binary32.has(p.name))
+      return typed ? `param '${name}': its glide companion '${typed.name}' is ${typed.elem}; glide is defined on f64 slots only (a typed param is written raw)` : null
+    }
     if (!this.index.has(name)) return `no param input '${name}' in this kernel`
     if (name.includes('#'))
       return `param '${name}' is a discipline companion; it is written through its base param, not directly`
@@ -122,7 +163,7 @@ export class ParamWriter {
     if (anchored && companion !== undefined && this.words.has(`param:${companion}`))
       return `param '${name}': its anchor companion is an integer word; anchor is not defined on it`
     if (d !== 'raw' && !anchored)
-      return `param '${name}' has discipline '${d}'; the player writes raw and anchor params only`
+      return `param '${name}' has discipline '${d}'; the player writes raw, anchor and glide params only`
     return null
   }
 
@@ -131,6 +172,8 @@ export class ParamWriter {
   write(kernel: WasmKernel, name: string, value: number, now: number): void {
     const problem = this.check(name)
     if (problem) throw new RangeError(problem)
+    const g = this.glides.get(name)
+    if (g) return this.glide(kernel, g, value, now)
     const j = this.index.get(name)!
     const range = paramRangeError(this.ports[j]!, value)
     if (range) throw new RangeError(`param '${name}': ${range}`)
@@ -152,6 +195,35 @@ export class ParamWriter {
       // A missing companion degrades to raw (host-param-dispatch.md, `anchor`).
     }
     kernel.setParam(j, value)
+  }
+
+  /** Re-anchor a glide at frame `now` (host-param-dispatch.md, `glide`):
+   *  `v0` takes the ramp's current value, `v1` the target, and the start
+   *  sample `now` (as the scalar `#t0` and its four exact limbs). The current
+   *  value is the kernel's own arithmetic, op for op: the start reassembled
+   *  as an i64 from its limbs, `n − t0` on the integer rail and then a float,
+   *  `s = clamp(elapsed / (dur·rate), 0, 1)`, `v0 + (v1 − v0)·(s·s·(3 − 2s))`
+   *  (no fused multiply-add in either), so at `now` the kernel plays exactly
+   *  what it played before the write. */
+  private glide(kernel: WasmKernel, g: Glide, value: number, now: number): void {
+    if (!Number.isFinite(value)) throw new RangeError(`glide target ${value} is not a finite number`)
+    const v0 = kernel.getParam(g.v0), v1 = kernel.getParam(g.v1)
+    let elapsed: number
+    if (g.limbs) {
+      const l = g.limbs.map((j) => truncI64(kernel.getParam(j)))
+      const t0 = wrapI64(l[0]! | wrapI64(l[1]! << 16n) | wrapI64(l[2]! << 32n) | wrapI64(l[3]! << 48n))
+      elapsed = Number(wrapI64(BigInt(now) - t0))
+    } else {
+      elapsed = now - kernel.getParam(g.t0)
+    }
+    const s = Math.min(Math.max(elapsed / (g.durSec * this.manifest.rate), 0), 1)
+    kernel.setParam(g.v0, v0 + (v1 - v0) * (s * s * (3 - 2 * s)))
+    kernel.setParam(g.v1, value)
+    kernel.setParam(g.t0, now)
+    if (g.limbs) {
+      const w = BigInt.asUintN(64, BigInt(now))
+      g.limbs.forEach((j, i) => kernel.setParam(j, Number((w >> BigInt(16 * i)) & 0xffffn)))
+    }
   }
 
   /** The Q48.16 clock an anchored phasor reads at frame `now`: the frame

@@ -5,7 +5,7 @@
 import { startHost, type TropicalHost } from '../host/context.js'
 import type { CycleDisplay, Curve } from '../worker/curve.js'
 import {
-  kernelFrames, kernelOutputChannelCount, kernelParams, type KernelManifest,
+  kernelFrames, kernelOutputChannelCount, kernelParams, controlPort, type KernelManifest,
 } from '../runtime/index.js'
 
 /** A playable knob (see `web/build_patches.ts`): a `param:` slot, named
@@ -99,8 +99,9 @@ function renderKnobs(patch: ManifestEntry, kernel: KernelManifest): void {
   const values = knobValues.get(patch.slug)!
   for (const k of knobs) {
     const name = `param:${k.param}`
-    const port = kernelParams(kernel).find((p) => p.name === name)
-    const value = values.get(name) ?? port?.default ?? k.min
+    // A glided param has no input of its own: its default is its target
+    // companion's (`controlPort`).
+    const value = values.get(name) ?? controlPort(kernel, name)?.default ?? k.min
     values.set(name, value)
     const row = document.createElement('label')
     row.className = 'knob'

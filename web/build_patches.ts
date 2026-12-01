@@ -18,6 +18,7 @@ import { writeFileSync, mkdirSync, readdirSync, unlinkSync, existsSync, readFile
 import { dirname, resolve, join } from 'path'
 import { fileURLToPath } from 'url'
 import { spawnSync } from 'bun'
+import { ParamWriter, controlPort, type KernelManifest } from './runtime/index'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const root = resolve(__dirname, '..')
@@ -31,7 +32,7 @@ const diffcli = process.env.TROPICAL_DIFFCLI
 
 /** A knob the player shows for a patch: a `param:` slot (named without the
  *  prefix) and its slider range. The player writes it under the discipline
- *  the kernel manifest declares; only raw and anchor params are playable. */
+ *  the kernel manifest declares; raw, anchor and glide params are playable. */
 type Knob = { param: string; label: string; min: number; max: number; log?: boolean; unit?: string }
 /** A curve the player draws for a patch: one cycle of output `channel` (an
  *  audio channel or a tap), evaluated by the kernel itself
@@ -88,24 +89,21 @@ for (const { slug, title, description, knobs, audio: declaredAudio, displays } o
   }
   writeFileSync(join(distDir, `${slug}.manifest.json`), k.stdout.toString(), 'utf-8')
 
-  // Every declared knob must name a param input the player can write: a
-  // knob that names nothing, or a discipline the player does not implement,
-  // fails the build rather than becoming a dead slider.
-  const kernelType = JSON.parse(k.stdout.toString()) as {
-    rate: number
-    inputs: { name: string; elem?: string; discipline?: { discipline: string; companions?: string[] } }[]
-    outputs: { shape: number[] }[]
-  }
+  // Every declared knob must name a param the player can write: a knob that
+  // names nothing, or a discipline the player does not implement, fails the
+  // build rather than becoming a dead slider. A glided param has no input of
+  // its own; its target companion carries it (`controlPort`).
+  const kernelType = JSON.parse(k.stdout.toString()) as KernelManifest
+  const writer = new ParamWriter(kernelType)
   for (const knob of knobs ?? []) {
-    const port = kernelType.inputs.find((p) => p.name === `param:${knob.param}`)
-    if (!port) throw new Error(`${slug}: knob '${knob.label}' names param '${knob.param}', which the kernel does not have`)
+    const name = `param:${knob.param}`
+    if (!controlPort(kernelType, name)) throw new Error(`${slug}: knob '${knob.label}' names param '${knob.param}', which the kernel does not have`)
     // A companion slot is the host's, moved by its owner's discipline.
     const owner = kernelType.inputs.find((p) => p.discipline?.companions?.includes(knob.param))
     if (owner)
       throw new Error(`${slug}: knob '${knob.label}' names '${knob.param}', a companion of ${owner.name}'s ${owner.discipline!.discipline} discipline; a knob writes the param itself`)
-    const d = port.discipline?.discipline ?? 'raw'
-    if (d !== 'raw' && d !== 'anchor' && d !== 'anchor_clock')
-      throw new Error(`${slug}: knob '${knob.label}' (${knob.param}) has discipline '${d}'; the player writes raw, anchor and anchor_clock params only`)
+    const problem = writer.check(name)
+    if (problem) throw new Error(`${slug}: knob '${knob.label}': ${problem}`)
     if (!(knob.min < knob.max) || (knob.log && knob.min <= 0))
       throw new Error(`${slug}: knob '${knob.label}' has a bad range [${knob.min}, ${knob.max}]`)
   }
