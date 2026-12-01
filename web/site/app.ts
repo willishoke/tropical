@@ -21,6 +21,8 @@ type ManifestEntry = {
   audio: number[]
   /** Curves to draw: one cycle of an output channel each (`worker/curve.ts`). */
   displays?: CycleDisplay[]
+  /** The rate the kernel is compiled for; the AudioContext runs at it. */
+  rate: number
   wasmPath: string
   manifestPath: string
 }
@@ -226,9 +228,20 @@ playBtn.addEventListener('click', async () => {
     const patch = currentPatch()
     if (!patch) return
 
+    // The context runs at the kernel's rate and the browser resamples to the
+    // device, so the pitch is the kernel's on any hardware. A patch compiled
+    // for another rate needs a context of its own.
+    if (host && host.rate !== patch.rate) {
+      const old = host
+      host = null
+      await old.fadeOut()
+      await old.dispose()
+    }
     if (!host) {
       setStatus('initializing audio…')
-      host = await startHost({ workletUrl: './worklet.js', rendererUrl: './renderer.js', outputChannels: 2 })
+      host = await startHost({
+        workletUrl: './worklet.js', rendererUrl: './renderer.js', outputChannels: 2, sampleRate: patch.rate,
+      })
     }
 
     setStatus(`loading ${patch.title}…`)

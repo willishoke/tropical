@@ -19,14 +19,15 @@
  *     display, at most
  *     ~30 rounds a second: each point is the kernel itself at a chosen τ
  *     (`WasmKernel.renderAt`) under the newest spliced knob values, over the
- *     clock cycle that contains the playhead estimate, from its phase 0.
+ *     clock cycle that contains the playhead estimate, from its phase 0 (an
+ *     anchored clock's phase 0 includes its `#phase` offset).
  *
  * Chunks are transferred, not copied, and nothing is shared, so the player
  * still needs no SharedArrayBuffer and no COOP/COEP.
  */
 import { WasmKernel, type KernelManifest } from '../runtime/index.js'
 import { RenderAhead, type Chunk, type RenderAheadOptions } from './render_ahead.js'
-import { cycleCurve, displayFreq, MAX_CURVE_POINTS, type CycleDisplay, type Curve } from './curve.js'
+import { displayCurve, MAX_CURVE_POINTS, type CycleDisplay, type Curve } from './curve.js'
 
 type RendererMsg =
   | { type: 'init'; rate: number; port: MessagePort; options?: Partial<RenderAheadOptions> }
@@ -47,14 +48,16 @@ const error = (err: unknown) =>
 let ra: RenderAhead | null = null
 
 // The curve display: evaluated here, where the kernel lives, and posted to the
-// page. Its rate is the kernel's own (the manifest's), which sets the cycle.
+// page. The kernel's type (its manifest) gives the rate, which sets the
+// cycle, and each display param's discipline: an anchored clock's phase
+// offset is its `#phase` companion, read from the kernel.
 // A curve costs `points` kernel frames; at most one round of curves is drawn
 // per CURVE_INTERVAL_MS, a knob change is coalesced into the next round, and
 // no round is drawn while the renderer is behind its lookahead.
 let displays: CycleDisplay[] = []
 let generation = 0
 let points = 512
-const kernelRate = new WeakMap<WasmKernel, number>()
+const kernelManifest = new WeakMap<WasmKernel, KernelManifest>()
 let lastCurveAt = -Infinity
 let curveDirty = false
 let curveTimer: ReturnType<typeof setTimeout> | null = null
@@ -69,17 +72,15 @@ function maybeCurves(): void {
     return
   }
   const src = ra.displaySource()
-  const rate = src && kernelRate.get(src.kernel)
-  if (!src || !rate) return
+  const manifest = src && kernelManifest.get(src.kernel)
+  if (!src || !manifest) return
   lastCurveAt = performance.now()
   curveDirty = false
   displays.forEach((d, index) => {
-    const freq = displayFreq(src.kernel, d)
-    if (freq === null || d.channel >= src.kernel.outputChannelCount) return
-    const c = cycleCurve(src.kernel, rate, src.frame, d.channel, freq, points)
+    const c = displayCurve(src.kernel, manifest, src.frame, d, points)
     if (!c) return
     const msg: Curve = {
-      type: 'curve', generation, index, cycle: Number(c.cycle), tau0: c.taus[0]!.toString(), freq, data: c.data,
+      type: 'curve', generation, index, cycle: Number(c.cycle), tau0: c.taus[0]!.toString(), freq: c.freq, data: c.data,
     }
     self.postMessage(msg, [c.data.buffer])
   })
@@ -131,7 +132,7 @@ self.onmessage = (e) => {
     const token = r.beginLoad()
     WasmKernel.instantiate(new Uint8Array(msg.wasm), msg.manifest)
       .then((k) => {
-        kernelRate.set(k, msg.manifest.rate)
+        kernelManifest.set(k, msg.manifest)
         r.adopt(token, k, msg.manifest, msg.audio)
         curveDirty = true
         wake()

@@ -99,6 +99,11 @@ export type SimConfig = {
    *  passes them from the patch's index entry. */
   audio?: number[]
   durationMs: number
+  /** The AudioContext's rate, which sets the quantum period and the
+   *  renderer's clock (default: the kernel's own rate). A kernel frame is a
+   *  context frame: render-ahead refuses a kernel compiled for another rate,
+   *  and the direct processor plays it at the ratio. */
+  contextRate?: number
   /** Stalls of the thread that renders the kernel. */
   stalls?: Stall[]
   /** Main-thread controls, posted at `at` ms. */
@@ -123,6 +128,7 @@ export type SimResult = {
   out: Float32Array
   /** Every host channel as the device played it. */
   outs: Float32Array[]
+  /** The context's rate: device frames per second. */
   rate: number
   /** Device frame at which the kernel's τ = 0 played. */
   origin: number
@@ -141,7 +147,7 @@ function stallEnd(stalls: Stall[], t: number): number {
 
 export function simulate(cfg: SimConfig): SimResult {
   const Q = cfg.quantum ?? 128
-  const rate = cfg.manifest.rate
+  const rate = cfg.contextRate ?? cfg.manifest.rate
   const B = cfg.deviceFrames ?? 256
   const Bq = Math.ceil(B / Q)
   const H = cfg.hostChannels ?? 2

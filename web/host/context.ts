@@ -3,7 +3,11 @@
  *
  *   - Create/resume AudioContext (must be triggered by a user gesture), with a
  *     `playback` latency hint: a player trades a little output latency for a
- *     device buffer that rides out scheduling jitter
+ *     device buffer that rides out scheduling jitter, and at the kernels'
+ *     rate (`sampleRate`): a kernel frame is a context frame, so the context
+ *     must run at the rate the kernel was compiled for, and the browser
+ *     resamples the context's output to the device's rate. Pitch and tempo
+ *     are then exact on any hardware.
  *   - Load the worklet bundle and register 'tropical-processor'
  *   - Start the render-ahead Worker and hand it and the worklet the two ends
  *     of a MessageChannel, so chunks and playhead reports bypass this thread
@@ -30,6 +34,9 @@ export type TropicalHost = {
    *  A kernel with more than one channel must name them (refused otherwise);
    *  a one-channel kernel needs no list. */
   loadPatch(wasm: ArrayBuffer, manifest: KernelManifest, audio?: number[]): void
+  /** The rate the context runs at, which a loaded kernel must be compiled
+   *  for (`loadPatch` refuses another). */
+  readonly rate: number
   fadeIn(): void
   /** Resolves once the fade-out has reached the speakers. */
   fadeOut(): Promise<void>
@@ -51,6 +58,12 @@ export type BootstrapOptions = {
   rendererUrl: string
   /** Host output width. Mono kernels upmix; wider kernels map independently. */
   outputChannels?: number
+  /** The rate to open the AudioContext at: the rate the patches' kernels
+   *  are compiled for (their manifest's `rate`). The browser resamples the
+   *  context's output to the device, so a kernel plays at its own pitch on
+   *  any hardware. Omitted, the context runs at the device's rate and only
+   *  kernels compiled for that rate load. */
+  sampleRate?: number
   /** The AudioContext latency hint; `playback` unless overridden. */
   latencyHint?: AudioContextLatencyCategory | number
   /** Render-ahead tuning (`worker/render_ahead.ts`). */
@@ -63,7 +76,17 @@ export async function startHost(opts: BootstrapOptions): Promise<TropicalHost> {
   const outputChannels = opts.outputChannels ?? 2
   if (!Number.isSafeInteger(outputChannels) || outputChannels < 1)
     throw new RangeError('outputChannels must be a positive integer')
-  const ctx = new AudioContext({ latencyHint: opts.latencyHint ?? 'playback' })
+  if (opts.sampleRate !== undefined && !(Number.isFinite(opts.sampleRate) && opts.sampleRate > 0))
+    throw new RangeError('sampleRate must be a positive rate')
+  const ctx = new AudioContext({
+    latencyHint: opts.latencyHint ?? 'playback',
+    ...(opts.sampleRate !== undefined ? { sampleRate: opts.sampleRate } : {}),
+  })
+  // A browser that ignored the rate would play every kernel off pitch.
+  if (opts.sampleRate !== undefined && ctx.sampleRate !== opts.sampleRate) {
+    await ctx.close()
+    throw new RangeError(`asked for an AudioContext at ${opts.sampleRate} Hz and got ${ctx.sampleRate} Hz`)
+  }
   if (ctx.state === 'suspended') await ctx.resume()
 
   await ctx.audioWorklet.addModule(opts.workletUrl)
@@ -122,7 +145,12 @@ export async function startHost(opts: BootstrapOptions): Promise<TropicalHost> {
     context: ctx,
     node,
     worker,
+    rate: ctx.sampleRate,
     loadPatch(wasm, manifest, audio) {
+      // A kernel frame is a context frame: another rate plays off pitch.
+      if (manifest.rate !== ctx.sampleRate)
+        throw new RangeError(
+          `the kernel is compiled for ${manifest.rate} Hz and the AudioContext runs at ${ctx.sampleRate} Hz; open the host at the kernel's rate (startHost's sampleRate)`)
       const channels = kernelOutputChannelCount(manifest)
       if (audio === undefined && channels > 1)
         throw new RangeError(

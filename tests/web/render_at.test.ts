@@ -13,6 +13,14 @@
  *  3. The display path: `cycleCurve` is `renderAt` on its τ grid bit for bit,
  *     starts at the cycle's phase 0, closes, follows a param write, and two
  *     redraws within one cycle at fixed knobs draw the same curve.
+ *  4. The display of an anchored clock (the shipped spline patches, whose
+ *     frequency knobs are anchored): after an anchored write ten hours in,
+ *     each display still starts at its clock's phase 0, now offset by the
+ *     `#phase` companion, and draws the same shape (the wave channels equal
+ *     the reference spline at each point's exact phase); the curve read with
+ *     offset 0, as the display did before, is rotated. Under fixed knobs two
+ *     redraws within one cycle are identical and a later cycle is the same
+ *     shape. Through `RenderAhead`, a knob spliced in redraws the same way.
  */
 import { describe, test, expect, afterAll } from 'bun:test'
 import { spawnSync } from 'bun'
@@ -20,8 +28,11 @@ import { readFileSync, writeFileSync, existsSync, mkdtempSync, rmSync } from 'fs
 import { join, resolve, dirname } from 'path'
 import { tmpdir } from 'os'
 import { fileURLToPath } from 'url'
-import { WasmKernel, tauOfFrame, type KernelManifest } from '../../web/runtime/index'
-import { channelAt, cycleCurve, displayFreq, phasorInc } from '../../web/worker/curve'
+import { WasmKernel, ParamWriter, tauOfFrame, type KernelManifest } from '../../web/runtime/index'
+import {
+  channelAt, cycleCurve, cycleTaus, displayClock, displayCurve, displayFreq, phasorInc, type CycleDisplay,
+} from '../../web/worker/curve'
+import { RenderAhead } from '../../web/worker/render_ahead'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(__dirname, '../..')
@@ -242,5 +253,142 @@ describe('cycleCurve (the player\'s curve display)', () => {
     expect(displayFreq(k, { channel: 0, freqParam: 'c1' })).toBe(3.5)
     expect(() => cycleCurve(k, 44100, 0, 0, FREQ, 1)).toThrow(RangeError)
     expect(() => cycleCurve(k, 44100, 0, 2, FREQ, 16)).toThrow(RangeError)
+  })
+})
+
+// ── 4. The display of an anchored clock ───────────────────────────────────
+
+const shippedSplines = ['spline-voice', 'spline-tremolo'].every((slug) => existsSync(join(distDir, `${slug}.wasm`)))
+;(shippedSplines ? describe : describe.skip)('the display of an anchored clock (shipped spline patches)', () => {
+  const P = 512
+  type Entry = { slug: string; audio: number[]; displays: CycleDisplay[] }
+  const entry = (slug: string): Entry => {
+    const index = JSON.parse(readFileSync(join(distDir, 'index.json'), 'utf-8')) as Entry[]
+    return index.find((e) => e.slug === slug)!
+  }
+  async function shipped(slug: string): Promise<{ k: WasmKernel; m: KernelManifest }> {
+    const m = JSON.parse(readFileSync(join(distDir, `${slug}.manifest.json`), 'utf-8')) as KernelManifest
+    return { k: await WasmKernel.instantiate(new Uint8Array(readFileSync(join(distDir, `${slug}.wasm`))), m), m }
+  }
+  /** The anchored write each display's clock gets. */
+  const MOVE: Record<string, number> = { pitch: 311, rate: 3.7, lfo: 5.3 }
+  /** Channel 1 of both patches taps the 12-point Catmull-Rom wave over
+   *  `WAVE12` (the patches' `c0…c11` defaults); its value at an exact phase
+   *  is the reference spline there. Channel 2 (an envelope through
+   *  PhaseClip, or the same wave at LFO rate) is checked against the shape
+   *  drawn before the write. */
+  const exactWave = (d: CycleDisplay) => d.channel === 1
+  const maxDiff = (a: Float64Array, b: Float64Array) => a.reduce((w, x, j) => Math.max(w, Math.abs(x - b[j]!)), 0)
+
+  /** Point j of `c` lies at the clock's phase j/P (at most one word past it)
+   *  by the kernel's phase law with offset `off`, and a wave channel is the
+   *  reference spline at that exact phase. */
+  function expectPhase0(c: { taus: BigInt64Array; data: Float64Array }, d: CycleDisplay, inc: bigint, off: bigint) {
+    const oneWord = inc >> 16n
+    for (let j = 0; j < P; j++) {
+      const phase = (((inc * c.taus[j]!) >> 16n) + off) & 0xffffffffn
+      const want = (BigInt(j) << 32n) / BigInt(P)
+      expect(phase >= want && phase <= want + oneWord + 1n).toBe(true)
+      if (exactWave(d))
+        expect(Math.abs(c.data[j]! - splineAt('CatmullRom', WAVE12, phase))).toBeLessThanOrEqual(1e-12)
+    }
+  }
+
+  test('follows an anchored write ten hours in, from its clock\'s phase 0; offset 0 draws it rotated', async () => {
+    for (const slug of ['spline-voice', 'spline-tremolo']) {
+      const { k, m } = await shipped(slug)
+      const writer = new ParamWriter(m)
+      const displays = entry(slug).displays
+      expect(displays.length).toBe(2)
+      // the shapes before any write (offset 0)
+      const before = displays.map((d) => displayCurve(k, m, 1000, d, P)!.data)
+      for (const [i, d] of displays.entries()) {
+        const name = `param:${d.freqParam!}`
+        expect(m.inputs.find((p) => p.name === name)?.discipline?.discipline).toBe('anchor')
+        expect(displayClock(k, m, d)!.offset).toBe(0n)
+        writer.write(k, name, MOVE[d.freqParam!]!, FAR)
+        const clock = displayClock(k, m, d)!
+        expect(clock.freq).toBe(MOVE[d.freqParam!]!)
+        expect(clock.offset).not.toBe(0n) // the write moved the #phase companion
+        const inc = phasorInc(clock.freq, m.rate)
+        for (const frame of [FAR, FAR + 4321]) {
+          const c = displayCurve(k, m, frame, d, P)!
+          // the frame lies in the drawn cycle
+          const T = tauOfFrame(frame)
+          expect(c.taus[0]! <= T && T < c.taus[0]! + ((1n << 48n) + inc - 1n) / inc).toBe(true)
+          expectPhase0(c, d, inc, clock.offset)
+          // the same shape as before the write
+          expect(maxDiff(c.data, before[i]!)).toBeLessThan(1e-5)
+          // read with offset 0 (the display before this change), it is rotated
+          const naive = cycleCurve(k, m.rate, frame, d.channel, clock.freq, P)!
+          expect(maxDiff(naive.data, before[i]!)).toBeGreaterThan(0.05)
+        }
+      }
+    }
+  })
+
+  test('holds still under fixed knobs after an anchored write: redraws within a cycle identical, a later cycle the same shape', async () => {
+    for (const slug of ['spline-voice', 'spline-tremolo']) {
+      const { k, m } = await shipped(slug)
+      const writer = new ParamWriter(m)
+      for (const d of entry(slug).displays) writer.write(k, `param:${d.freqParam!}`, MOVE[d.freqParam!]!, FAR)
+      for (const d of entry(slug).displays) {
+        const { freq, offset } = displayClock(k, m, d)!
+        const inc = phasorInc(freq, m.rate)
+        const first = displayCurve(k, m, FAR + 10_000, d, P)!
+        // two frames inside the cycle that holds FAR + 10 000: just past its
+        // phase 0, and 0.9 of a cycle later
+        const start = Number(first.taus[0]! >> 16n) + 1
+        const span = Number((1n << 48n) / inc >> 16n)
+        const a = displayCurve(k, m, start, d, P)!
+        const b = displayCurve(k, m, start + Math.floor(0.9 * span), d, P)!
+        expect(b.cycle).toBe(a.cycle)
+        for (let j = 0; j < P; j++) expect(b.data[j]).toBe(a.data[j]!)
+        const later = displayCurve(k, m, FAR + 44100 * 60, d, P)!
+        expect(later.cycle > a.cycle).toBe(true)
+        expect(maxDiff(later.data, a.data)).toBeLessThan(1e-5)
+        // the grid is the one cycleTaus gives for this clock
+        expect(later.taus).toEqual(cycleTaus(inc, FAR + 44100 * 60, P, offset).taus)
+      }
+    }
+  })
+
+  test('at τ = 0 an offset clock\'s first phase 0 can precede τ = 0: the curve starts at a negative word, still phase 0', async () => {
+    const { k, m } = await shipped('spline-voice')
+    const d = entry('spline-voice').displays[0]!
+    const before = displayCurve(k, m, 0, d, P)!
+    k.setParam(k.paramIndex('param:pitch#phase'), 0.75)
+    const { freq, offset } = displayClock(k, m, d)!
+    expect(offset).toBe(3n << 30n)
+    const c = displayCurve(k, m, 0, d, P)!
+    expect(c.taus[0]! < 0n).toBe(true)
+    expect(c.cycle).toBe(0n)
+    expectPhase0(c, d, phasorInc(freq, m.rate), offset)
+    expect(maxDiff(c.data, before.data)).toBeLessThan(1e-5)
+  })
+
+  test('through the renderer: a pitch knob spliced by RenderAhead ten hours in redraws from the new clock\'s phase 0', async () => {
+    for (const slug of ['spline-voice', 'spline-tremolo']) {
+      const { k, m } = await shipped(slug)
+      const ra = new RenderAhead(m.rate, () => {}, () => 0, {}, (e) => { throw new Error(e) })
+      const t = ra.beginLoad()
+      ra.adopt(t, k, m, entry(slug).audio)
+      ra.playhead(0)
+      while (ra.step()) { /* splice the patch in and render ahead */ }
+      const d = entry(slug).displays[0]!
+      const before = displayCurve(k, m, 1000, d, P)!.data
+      ra.playhead(FAR)
+      while (ra.step()) { /* the playhead jumped: resume there */ }
+      ra.setParam('param:pitch', MOVE.pitch!)
+      ra.step()
+      const src = ra.displaySource()!
+      expect(src.kernel).toBe(k)
+      const clock = displayClock(k, m, d)!
+      expect(clock.freq).toBe(MOVE.pitch!)
+      expect(clock.offset).not.toBe(0n)
+      const c = displayCurve(src.kernel, m, src.frame, d, P)!
+      expectPhase0(c, d, phasorInc(clock.freq, m.rate), clock.offset)
+      expect(maxDiff(c.data, before)).toBeLessThan(1e-5)
+    }
   })
 })
