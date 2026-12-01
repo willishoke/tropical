@@ -295,6 +295,10 @@ read bare or through any expression, into any input, by any number of
 instances. The compile refuses, naming the wire:
 
 - an integer param (its companions are floats and a start sample);
+- a read where an integer is expected (into an integer input, or under a
+  bitwise op, with no `toInt` between): the ramp is a float, and its own
+  literals would otherwise be refused as lossy under a name the patch never
+  wrote;
 - a read through a lifted wire (an array literal in the wire becomes a
   `__wire_N` program, whose body the ramp cannot be put into);
 - a read, bare or in an expression, into an input that declares a phase

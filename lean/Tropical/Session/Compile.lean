@@ -472,6 +472,40 @@ def glideWire (name : String) (durSec : Lean.JsonNumber) : WireExpr :=
     (.binary .sub (num 3) (.binary .mul (num 2) s))
   .binary .add (p "#v0") (.binary .mul (.binary .sub (p "#v1") (p "#v0")) smooth)
 
+/-- Does `e` read param `p` where the emitter expects an integer (`int` or
+    `int32`), starting from `expected`, the reading input's own kind? It
+    follows the emitter's typing (`Ir/Emit.lean`, `compileUnary` and
+    `compileBinary`): `toInt`/`toInt32` and comparisons leave their operands
+    unconstrained, `bitNot` and the bitwise ops ask for an integer, and every
+    other op passes its expectation down (a `bool` one stops at an arithmetic
+    op). A raw param is a float leaf whatever it is asked for, but the
+    glide's ramp has literals, which take the asked-for kind and are refused
+    as lossy, naming a literal the patch never wrote. So such a read is
+    refused first, naming the param (`glideParams`). -/
+partial def readsParamAsInteger (p : String) (expected : Option Tropical.Parse.ScalarKind) :
+    WireExpr → Bool
+  | .param name => name == p && (expected == some .int || expected == some .int32)
+  | .unary tag a =>
+    let e := match tag with
+      | .toInt | .toInt32 | .toBool | .not => none
+      | .bitNot => some (if expected == some .int32 then .int32 else .int)
+      | _ => expected
+    readsParamAsInteger p e a
+  | .binary tag a b =>
+    let bitwise := [Tropical.Ir.BinaryOpTag.bitAnd, .bitOr, .bitXor, .lshift, .rshift].contains tag
+    let comparison := [Tropical.Ir.BinaryOpTag.lt, .lte, .gt, .gte, .eq, .neq, .and, .or].contains tag
+    let e := if bitwise then some (if expected == some .int32 then .int32 else .int)
+      else if comparison then none
+      else if expected == some .bool then none else expected
+    readsParamAsInteger p e a || readsParamAsInteger p e b
+  | .clamp a b c =>
+    let e := if expected == some .bool then none else expected
+    readsParamAsInteger p e a || readsParamAsInteger p e b || readsParamAsInteger p e c
+  | .select c a b =>
+    let e := if expected == some .bool then none else expected
+    readsParamAsInteger p (some .bool) c || readsParamAsInteger p e a || readsParamAsInteger p e b
+  | _ => false
+
 /-- What the compile makes of the session's glided params: the wires with
     every read of a glided param replaced by its ramp (`glideWire`), the
     params with the glided base replaced by its companions, and the plan's
@@ -533,6 +567,12 @@ def glideParams (st : SessionSt) (wires : Array Wire) (params : Array (String ×
     if let some w := readers.find? fun w => ((declOf w.instName w.portName).bind (·.2.anchor?)).isSome then
       let ty := ((declOf w.instName w.portName).map (·.1)).getD "?"
       throw s!"{what} but input '{w.instName}.{w.portName}' ({ty}) is a phasor frequency; its phase is inc·τ, so a ramped frequency sweeps the phase by Δinc·τ on the way — declare '{p}' anchor"
+    let kindOf : Wire → Option Tropical.Parse.ScalarKind := fun w =>
+      match (declOf w.instName w.portName).bind (·.2.type?) with
+      | some (.scalar k) => some k
+      | _ => none
+    if let some w := readers.find? fun w => readsParamAsInteger p (kindOf w) w.expr then
+      throw s!"{what} but input '{w.instName}.{w.portName}' reads it where an integer is expected; a glide ramps a float value — convert it explicitly (toInt), or declare '{p}' raw"
     if readers.isEmpty then continue
     let ramp := glideWire p durSec
     wires := wires.map fun w =>

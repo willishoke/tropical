@@ -403,7 +403,7 @@ describe('ParamWriter: glide', () => {
     expect(sameFrame).toBeGreaterThan(100)
   })
 
-  test('a glided param where an integer is expected is refused as its raw read is', () => {
+  test('a glided param read where an integer is expected is refused, naming the param', () => {
     const intPatch = (glide: boolean) => ({
       schema: 'tropical_program_2', name: 'glide_int',
       body: { op: 'block', decls: [
@@ -421,8 +421,9 @@ describe('ParamWriter: glide', () => {
       return r.stderr.toString() + r.stdout.toString().slice(0, 2000)
     }
     const glided = err(intPatch(true))
-    expect(glided).toContain("input 'phase' of instance 'w' is int but its value is float")
+    expect(glided).toContain("param 'ph' is declared glide but input 'w.phase' reads it where an integer is expected")
     expect(glided).not.toContain('literal')
+    // the raw read is refused too, by the emitter's port check
     expect(err(intPatch(false))).toContain("input 'phase' of instance 'w' is int but its value is float")
   })
 
