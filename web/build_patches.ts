@@ -37,7 +37,7 @@ type Knob = { param: string; label: string; min: number; max: number; log?: bool
  *  audio channel or a tap), evaluated by the kernel itself
  *  (`WasmKernel.renderAt`, `worker/curve.ts`), over a clock of frequency
  *  `freq` or the current value of the param `freqParam`. */
-type Display = { channel: number; freq?: number; freqParam?: string; label?: string }
+type Display = { channel: number; freq?: number; freqParam?: string; hold?: string; label?: string }
 /** `audio`: the kernel channels that are sound, in host order. The kernel
  *  type names its channels but does not say which are sound and which are
  *  observation channels (taps), so a kernel with more than one channel must
@@ -93,7 +93,7 @@ for (const { slug, title, description, knobs, audio: declaredAudio, displays } o
   // fails the build rather than becoming a dead slider.
   const kernelType = JSON.parse(k.stdout.toString()) as {
     rate: number
-    inputs: { name: string; discipline?: { discipline: string; companions?: string[] } }[]
+    inputs: { name: string; elem?: string; discipline?: { discipline: string; companions?: string[] } }[]
     outputs: { shape: number[] }[]
   }
   for (const knob of knobs ?? []) {
@@ -139,6 +139,16 @@ for (const { slug, title, description, knobs, audio: declaredAudio, displays } o
       const d = port.discipline?.discipline ?? 'raw'
       if (d !== 'raw' && d !== 'anchor')
         throw new Error(`${slug}: display freqParam '${display.freqParam}' has discipline '${d}'; a display reads a raw or anchor frequency only`)
+    }
+    // A hold param carries a clock word (Q48.16 as an integer-valued f64,
+    // exact below 2⁵³), written only by the display: a raw f64, not a knob.
+    if (display.hold !== undefined) {
+      const port = kernelType.inputs.find((p) => p.name === `param:${display.hold}`)
+      if (!port) throw new Error(`${slug}: display hold '${display.hold}' names no param of the kernel`)
+      if (port.elem !== 'f64' || (port.discipline?.discipline ?? 'raw') !== 'raw')
+        throw new Error(`${slug}: display hold '${display.hold}' must be a raw f64 param`)
+      if (knobs?.some((k) => k.param === display.hold))
+        throw new Error(`${slug}: display hold '${display.hold}' is a knob; only the display writes it`)
     }
   }
 

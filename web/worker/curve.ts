@@ -8,8 +8,33 @@ import { CLOCK_FRAC_BITS, kernelParams, type KernelManifest, type WasmKernel } f
 /** What a patch's manifest entry declares to display: output `channel` (an
  *  audio channel or a tap) over one cycle of a clock of frequency `freq`,
  *  fixed or the current value of the param `freqParam` (named without the
- *  `param:` prefix). `label` captions it. */
-export type CycleDisplay = { channel: number; freq?: number; freqParam?: string; label?: string }
+ *  `param:` prefix). `label` captions it. `hold` names a float param that
+ *  the patch's modulator clocks read in place of τ while it is above
+ *  `HOLD_ABOVE` (`clk: select(hold > HOLD_ABOVE, toInt(hold), clock)`; its
+ *  default is `HOLD_OFF`): the curve writes the clock word of its first
+ *  point there, so the modulators stay at that instant while the cycle is
+ *  swept, and restores the param after. */
+export type CycleDisplay = { channel: number; freq?: number; freqParam?: string; hold?: string; label?: string }
+
+/** A hold param's "not held" value, −2⁶², and the bound a held word must
+ *  lie above, −2⁶¹. Both lie outside any clock word a display writes (a
+ *  held word is a safe integer, |w| < 2⁵³; an anchored clock's offset can
+ *  make it negative, `cycleTaus`) and are exact in binary64 and binary32,
+ *  so the patch's comparison `hold > HOLD_ABOVE` means the same thing in
+ *  every artifact. */
+export const HOLD_OFF = -(2 ** 62)
+export const HOLD_ABOVE = -(2 ** 61)
+
+/** The value a hold param takes to hold the modulators at clock word `tau`:
+ *  the word itself, as an exact float. Refuses a word a float param cannot
+ *  carry exactly (|w| ≥ 2⁵³), which also keeps it above `HOLD_ABOVE`, so a
+ *  held display can never be read as "not held" and silently sweep. */
+export function holdWord(tau: bigint): number {
+  const w = Number(tau)
+  if (!Number.isSafeInteger(w) || !(w > HOLD_ABOVE))
+    throw new RangeError(`clock word ${tau} cannot be held: a held word is an integer of magnitude below 2^53`)
+  return w
+}
 
 /** Renderer → host: curve `index` of display list `generation` — `data`
  *  holds `points` samples of cycle `cycle` of the clock, starting at clock
@@ -113,9 +138,11 @@ export function channelAt(k: WasmKernel, taus: BigInt64Array, channel: number): 
 /** One cycle of output `channel`: the cycle of the clock (frequency `freq`
  *  at the kernel's `rate`, phase offset `offset` on ℤ/2³²) that contains
  *  kernel frame `frame`, from its phase 0, at `points` points. `null` when
- *  the clock does not advance. */
+ *  the clock does not advance. With `hold` (a param's port index, see
+ *  `CycleDisplay.hold`), the param holds the first point's clock word during
+ *  the evaluation and its old value after, also when the evaluation throws. */
 export function cycleCurve(k: WasmKernel, rate: number, frame: number, channel: number,
-    freq: number, points: number, offset = 0n): { cycle: bigint; taus: BigInt64Array; data: Float64Array } | null {
+    freq: number, points: number, offset = 0n, hold?: number): { cycle: bigint; taus: BigInt64Array; data: Float64Array } | null {
   if (!Number.isInteger(points) || points < 2 || points > MAX_CURVE_POINTS)
     throw new RangeError(`curve points must be an integer in [2, ${MAX_CURVE_POINTS}]`)
   if (!Number.isInteger(channel) || channel < 0 || channel >= k.outputChannelCount)
@@ -123,18 +150,31 @@ export function cycleCurve(k: WasmKernel, rate: number, frame: number, channel: 
   const inc = phasorInc(freq, rate)
   if (inc <= 0n) return null
   const { cycle, taus } = cycleTaus(inc, frame, points, BigInt.asUintN(32, offset))
-  return { cycle, taus, data: channelAt(k, taus, channel) }
+  if (hold === undefined) return { cycle, taus, data: channelAt(k, taus, channel) }
+  const word = holdWord(taus[0]!)
+  const before = k.getParam(hold)
+  k.setParam(hold, word)
+  try { return { cycle, taus, data: channelAt(k, taus, channel) } }
+  finally { k.setParam(hold, before) }
 }
 
 /** Display `d` of a kernel of type `manifest`, at kernel frame `frame`: the
  *  clock as the kernel holds it now (`displayClock`), then one cycle of the
- *  channel over it (`cycleCurve`). `null` when the display cannot be drawn:
- *  no such channel, no positive frequency, or a clock law the host does not
- *  model. This is what the renderer posts. */
+ *  channel over it (`cycleCurve`), with the modulators held at its first
+ *  point when `d` names a `hold` param. `null` when the display cannot be
+ *  drawn: no such channel, no positive frequency, or a clock law the host
+ *  does not model. A `hold` that names no param of the kernel is refused
+ *  (`build_patches.ts` checks it, so only a stale index gets here). This is
+ *  what the renderer posts. */
 export function displayCurve(k: WasmKernel, manifest: KernelManifest, frame: number, d: CycleDisplay,
     points: number): { freq: number; cycle: bigint; taus: BigInt64Array; data: Float64Array } | null {
   const clock = displayClock(k, manifest, d)
   if (clock === null || d.channel >= k.outputChannelCount) return null
-  const c = cycleCurve(k, manifest.rate, frame, d.channel, clock.freq, points, clock.offset)
+  let hold: number | undefined
+  if (d.hold !== undefined) {
+    hold = k.paramIndex(`param:${d.hold}`)
+    if (hold < 0) throw new RangeError(`display hold '${d.hold}' names no param of the kernel`)
+  }
+  const c = cycleCurve(k, manifest.rate, frame, d.channel, clock.freq, points, clock.offset, hold)
   return c && { freq: clock.freq, ...c }
 }

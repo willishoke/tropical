@@ -1,0 +1,591 @@
+{
+ "schema": "tropical_program_2",
+ "name": "spline_mod",
+ "body": {
+  "op": "block",
+  "decls": [
+   {
+    "op": "paramDecl",
+    "name": "pitch",
+    "value": 110
+   },
+   {
+    "op": "paramDecl",
+    "name": "c0",
+    "value": 0
+   },
+   {
+    "op": "paramDecl",
+    "name": "c1",
+    "value": 0.9
+   },
+   {
+    "op": "paramDecl",
+    "name": "c2",
+    "value": 0.3
+   },
+   {
+    "op": "paramDecl",
+    "name": "c3",
+    "value": 0.7
+   },
+   {
+    "op": "paramDecl",
+    "name": "c4",
+    "value": 0
+   },
+   {
+    "op": "paramDecl",
+    "name": "c5",
+    "value": -0.7
+   },
+   {
+    "op": "paramDecl",
+    "name": "c6",
+    "value": -0.3
+   },
+   {
+    "op": "paramDecl",
+    "name": "c7",
+    "value": -0.9
+   },
+   {
+    "op": "paramDecl",
+    "name": "lfo",
+    "value": 0.5
+   },
+   {
+    "op": "paramDecl",
+    "name": "morph",
+    "value": 0.6
+   },
+   {
+    "op": "paramDecl",
+    "name": "rate",
+    "value": 1
+   },
+   {
+    "op": "paramDecl",
+    "name": "width",
+    "value": 0.7
+   },
+   {
+    "op": "paramDecl",
+    "name": "pd",
+    "value": 0.6
+   },
+   {
+    "op": "paramDecl",
+    "name": "ratio",
+    "value": 2
+   },
+   {
+    "op": "paramDecl",
+    "name": "pm",
+    "value": 0.1
+   },
+   {
+    "op": "paramDecl",
+    "name": "level",
+    "value": 0.25
+   },
+   {
+    "op": "paramDecl",
+    "name": "hold_tau",
+    "value": -4611686018427387904
+   },
+   {
+    "op": "instanceDecl",
+    "name": "clock",
+    "program": "ClockPhasor",
+    "inputs": {
+     "clk": {
+      "op": "clock"
+     },
+     "freq": {
+      "op": "param",
+      "name": "pitch"
+     }
+    }
+   },
+   {
+    "op": "instanceDecl",
+    "name": "lfo_clock",
+    "program": "ClockPhasor",
+    "inputs": {
+     "clk": {
+      "op": "select",
+      "args": [
+       {
+        "op": "gt",
+        "args": [
+         {
+          "op": "param",
+          "name": "hold_tau"
+         },
+         -2305843009213693952
+        ]
+       },
+       {
+        "op": "toInt",
+        "args": [
+         {
+          "op": "param",
+          "name": "hold_tau"
+         }
+        ]
+       },
+       {
+        "op": "clock"
+       }
+      ]
+     },
+     "freq": {
+      "op": "param",
+      "name": "lfo"
+     }
+    }
+   },
+   {
+    "op": "instanceDecl",
+    "name": "lfo_shape",
+    "program": "PeriodicBSpline8",
+    "inputs": {
+     "phase": {
+      "op": "toInt",
+      "args": [
+       {
+        "op": "mul",
+        "args": [
+         {
+          "op": "ref",
+          "instance": "lfo_clock",
+          "output": "phase"
+         },
+         4294967296
+        ]
+       }
+      ]
+     },
+     "c0": 0,
+     "c1": 0.7,
+     "c2": 1,
+     "c3": 0.7,
+     "c4": 0,
+     "c5": -0.7,
+     "c6": -1,
+     "c7": -0.7
+    }
+   },
+   {
+    "op": "instanceDecl",
+    "name": "pulse",
+    "program": "ClockPhasor",
+    "inputs": {
+     "clk": {
+      "op": "select",
+      "args": [
+       {
+        "op": "gt",
+        "args": [
+         {
+          "op": "param",
+          "name": "hold_tau"
+         },
+         -2305843009213693952
+        ]
+       },
+       {
+        "op": "toInt",
+        "args": [
+         {
+          "op": "param",
+          "name": "hold_tau"
+         }
+        ]
+       },
+       {
+        "op": "clock"
+       }
+      ]
+     },
+     "freq": {
+      "op": "param",
+      "name": "rate"
+     }
+    }
+   },
+   {
+    "op": "instanceDecl",
+    "name": "gate",
+    "program": "PhaseClip",
+    "inputs": {
+     "phase": {
+      "op": "toInt",
+      "args": [
+       {
+        "op": "mul",
+        "args": [
+         {
+          "op": "ref",
+          "instance": "pulse",
+          "output": "phase"
+         },
+         4294967296
+        ]
+       }
+      ]
+     },
+     "width": {
+      "op": "param",
+      "name": "width"
+     }
+    }
+   },
+   {
+    "op": "instanceDecl",
+    "name": "env",
+    "program": "PeriodicBSpline8",
+    "inputs": {
+     "phase": {
+      "op": "ref",
+      "instance": "gate",
+      "output": "phase"
+     },
+     "c0": -0.1,
+     "c1": 0.2,
+     "c2": 1,
+     "c3": 0.8,
+     "c4": 0.6,
+     "c5": 0.4,
+     "c6": 0.25,
+     "c7": 0.2
+    }
+   },
+   {
+    "op": "instanceDecl",
+    "name": "mod_clock",
+    "program": "ClockPhasor",
+    "inputs": {
+     "clk": {
+      "op": "clock"
+     },
+     "freq": {
+      "op": "mul",
+      "args": [
+       {
+        "op": "param",
+        "name": "pitch"
+       },
+       {
+        "op": "param",
+        "name": "ratio"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "op": "instanceDecl",
+    "name": "mod_shape",
+    "program": "PeriodicBSpline8",
+    "inputs": {
+     "phase": {
+      "op": "toInt",
+      "args": [
+       {
+        "op": "mul",
+        "args": [
+         {
+          "op": "ref",
+          "instance": "mod_clock",
+          "output": "phase"
+         },
+         4294967296
+        ]
+       }
+      ]
+     },
+     "c0": 0,
+     "c1": 0.7,
+     "c2": 1,
+     "c3": 0.7,
+     "c4": 0,
+     "c5": -0.7,
+     "c6": -1,
+     "c7": -0.7
+    }
+   },
+   {
+    "op": "instanceDecl",
+    "name": "warp",
+    "program": "PhaseClip",
+    "inputs": {
+     "phase": {
+      "op": "add",
+      "args": [
+       {
+        "op": "toInt",
+        "args": [
+         {
+          "op": "mul",
+          "args": [
+           {
+            "op": "ref",
+            "instance": "clock",
+            "output": "phase"
+           },
+           4294967296
+          ]
+         }
+        ]
+       },
+       {
+        "op": "toInt",
+        "args": [
+         {
+          "op": "mul",
+          "args": [
+           {
+            "op": "mul",
+            "args": [
+             {
+              "op": "param",
+              "name": "pm"
+             },
+             {
+              "op": "ref",
+              "instance": "mod_shape",
+              "output": "out"
+             }
+            ]
+           },
+           4294967296
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     "width": {
+      "op": "sub",
+      "args": [
+       1,
+       {
+        "op": "mul",
+        "args": [
+         {
+          "op": "param",
+          "name": "pd"
+         },
+         {
+          "op": "ref",
+          "instance": "env",
+          "output": "out"
+         }
+        ]
+       }
+      ]
+     }
+    }
+   },
+   {
+    "op": "instanceDecl",
+    "name": "wave",
+    "program": "PeriodicCatmullRom8",
+    "inputs": {
+     "phase": {
+      "op": "ref",
+      "instance": "warp",
+      "output": "phase"
+     },
+     "c0": {
+      "op": "param",
+      "name": "c0"
+     },
+     "c1": {
+      "op": "add",
+      "args": [
+       {
+        "op": "param",
+        "name": "c1"
+       },
+       {
+        "op": "mul",
+        "args": [
+         {
+          "op": "param",
+          "name": "morph"
+         },
+         {
+          "op": "ref",
+          "instance": "lfo_shape",
+          "output": "out"
+         }
+        ]
+       }
+      ]
+     },
+     "c2": {
+      "op": "param",
+      "name": "c2"
+     },
+     "c3": {
+      "op": "add",
+      "args": [
+       {
+        "op": "param",
+        "name": "c3"
+       },
+       {
+        "op": "mul",
+        "args": [
+         {
+          "op": "param",
+          "name": "morph"
+         },
+         {
+          "op": "neg",
+          "args": [
+           {
+            "op": "ref",
+            "instance": "lfo_shape",
+            "output": "out"
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     "c4": {
+      "op": "param",
+      "name": "c4"
+     },
+     "c5": {
+      "op": "add",
+      "args": [
+       {
+        "op": "param",
+        "name": "c5"
+       },
+       {
+        "op": "mul",
+        "args": [
+         {
+          "op": "param",
+          "name": "morph"
+         },
+         {
+          "op": "ref",
+          "instance": "lfo_shape",
+          "output": "out"
+         }
+        ]
+       }
+      ]
+     },
+     "c6": {
+      "op": "param",
+      "name": "c6"
+     },
+     "c7": {
+      "op": "add",
+      "args": [
+       {
+        "op": "param",
+        "name": "c7"
+       },
+       {
+        "op": "mul",
+        "args": [
+         {
+          "op": "param",
+          "name": "morph"
+         },
+         {
+          "op": "neg",
+          "args": [
+           {
+            "op": "ref",
+            "instance": "lfo_shape",
+            "output": "out"
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    }
+   },
+   {
+    "op": "instanceDecl",
+    "name": "vca",
+    "program": "VCA",
+    "inputs": {
+     "audio": {
+      "op": "ref",
+      "instance": "wave",
+      "output": "out"
+     },
+     "cv": {
+      "op": "mul",
+      "args": [
+       {
+        "op": "ref",
+        "instance": "env",
+        "output": "out"
+       },
+       {
+        "op": "param",
+        "name": "level"
+       }
+      ]
+     }
+    }
+   }
+  ],
+  "assigns": [
+   {
+    "op": "outputAssign",
+    "name": "dac.out",
+    "expr": {
+     "op": "ref",
+     "instance": "vca",
+     "output": "out"
+    }
+   },
+   {
+    "op": "outputAssign",
+    "name": "dac.out",
+    "channel": 1,
+    "expr": {
+     "op": "ref",
+     "instance": "wave",
+     "output": "out"
+    }
+   },
+   {
+    "op": "outputAssign",
+    "name": "dac.out",
+    "channel": 2,
+    "expr": {
+     "op": "ref",
+     "instance": "lfo_shape",
+     "output": "out"
+    }
+   },
+   {
+    "op": "outputAssign",
+    "name": "dac.out",
+    "channel": 3,
+    "expr": {
+     "op": "ref",
+     "instance": "env",
+     "output": "out"
+    }
+   }
+  ]
+ }
+}
