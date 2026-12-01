@@ -19,6 +19,7 @@ import { dirname, resolve, join } from 'path'
 import { fileURLToPath } from 'url'
 import { spawnSync } from 'bun'
 import { ParamWriter, controlPort, type KernelManifest } from './runtime/index'
+import type { CycleDisplay } from './worker/curve'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const root = resolve(__dirname, '..')
@@ -37,14 +38,19 @@ type Knob = { param: string; label: string; min: number; max: number; log?: bool
 /** A curve the player draws for a patch: one cycle of output `channel` (an
  *  audio channel or a tap), evaluated by the kernel itself
  *  (`WasmKernel.renderAt`, `worker/curve.ts`), over a clock of frequency
- *  `freq` or the current value of the param `freqParam`. */
-type Display = { channel: number; freq?: number; freqParam?: string; hold?: string; label?: string }
+ *  `freq` or the current value of the param `freqParam`. `controls` are the
+ *  spline's control points the page draws as drag handles; `base` the raw
+ *  params a second, reference curve sets (`CycleDisplay`). */
+type Display = CycleDisplay
 /** `audio`: the kernel channels that are sound, in host order. The kernel
  *  type names its channels but does not say which are sound and which are
  *  observation channels (taps), so a kernel with more than one channel must
- *  declare them here; the player never sends the others to the device. */
+ *  declare them here; the player never sends the others to the device.
+ *  `description` is a plain sentence or two for the page; `details` the
+ *  implementation, shown collapsed. `featured` patches lead the page; the
+ *  rest are listed after them. */
 type Entry = {
-  slug: string; title: string; description: string; knobs?: Knob[]
+  slug: string; title: string; description: string; details?: string; featured?: boolean; knobs?: Knob[]
   audio?: number[]; displays?: Display[]
 }
 
@@ -65,8 +71,8 @@ for (const f of readdirSync(distDir)) {
   }
 }
 
-const index: Array<Entry & { rate: number; wasmPath: string; manifestPath: string }> = []
-for (const { slug, title, description, knobs, audio: declaredAudio, displays } of manifest) {
+const index: Array<Entry & { rate: number; wasmBytes: number; wasmPath: string; manifestPath: string }> = []
+for (const { slug, title, description, details, featured, knobs, audio: declaredAudio, displays } of manifest) {
   const src = resolve(patchesDir, `${slug}.json`)
 
   // 1. Lower the source to a wasm32 module in-process (Lean IR → engine
@@ -148,13 +154,43 @@ for (const { slug, title, description, knobs, audio: declaredAudio, displays } o
       if (knobs?.some((k) => k.param === display.hold))
         throw new Error(`${slug}: display hold '${display.hold}' is a knob; only the display writes it`)
     }
+    // A reference curve sets raw f64 params for its evaluation only
+    // (`displayCurve`'s overrides): a glided param has no input of its own,
+    // and the hold is the display's.
+    for (const [name, value] of Object.entries(display.base ?? {})) {
+      const port = kernelType.inputs.find((p) => p.name === `param:${name}`)
+      if (!port || port.elem !== 'f64' || (port.discipline?.discipline ?? 'raw') !== 'raw' || name === display.hold)
+        throw new Error(`${slug}: display base '${name}' must name a raw f64 param of the kernel other than the hold`)
+      if (!Number.isFinite(value)) throw new Error(`${slug}: display base '${name}' must be a finite number`)
+    }
+    // Drag handles: each control point (and a clip width) is a knob, so a
+    // drag has a range and writes through the knob's one path. The build
+    // cannot check that the params are the displayed spline's points, in
+    // order, or that `basis` and `clip` describe how the channel reads them.
+    const cp = display.controls
+    if (cp !== undefined) {
+      if (cp.basis !== 'catmull-rom' && cp.basis !== 'b-spline')
+        throw new Error(`${slug}: display controls basis '${String(cp.basis)}' is neither catmull-rom nor b-spline`)
+      if (!Array.isArray(cp.params) || cp.params.length === 0)
+        throw new Error(`${slug}: display controls need at least one control point`)
+      for (const p of [...cp.params, ...(cp.clip !== undefined ? [cp.clip] : [])])
+        if (!knobs?.some((k) => k.param === p))
+          throw new Error(`${slug}: display control '${p}' is not a knob of the patch`)
+      if (cp.range !== undefined && !(cp.range > 0))
+        throw new Error(`${slug}: display controls range must be positive`)
+    }
   }
 
   // The player opens its AudioContext at the kernel's rate (a kernel frame
   // is a context frame; the browser resamples to the device).
   if (!(Number.isFinite(kernelType.rate) && kernelType.rate > 0))
     throw new Error(`${slug}: the kernel declares no positive rate`)
-  index.push({ slug, title, description, rate: kernelType.rate, ...(knobs ? { knobs } : {}), audio, ...(displays ? { displays } : {}), wasmPath: `patches/${slug}.wasm`, manifestPath: `patches/${slug}.manifest.json` })
+  // `wasmBytes`: the module's size, for the page.
+  index.push({
+    slug, title, description, ...(details ? { details } : {}), featured: featured === true, rate: kernelType.rate,
+    wasmBytes: statSync(wasmPath).size, ...(knobs ? { knobs } : {}), audio, ...(displays ? { displays } : {}),
+    wasmPath: `patches/${slug}.wasm`, manifestPath: `patches/${slug}.manifest.json`,
+  })
   console.log(`built ${slug.padEnd(22)} ${statSync(wasmPath).size.toString().padStart(7)} B wasm`)
 }
 

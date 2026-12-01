@@ -14,7 +14,30 @@ import { CLOCK_FRAC_BITS, kernelParams, type KernelManifest, type WasmKernel } f
  *  default is `HOLD_OFF`): the curve writes the clock word of its first
  *  point there, so the modulators stay at that instant while the cycle is
  *  swept, and restores the param after. */
-export type CycleDisplay = { channel: number; freq?: number; freqParam?: string; hold?: string; label?: string }
+export type CycleDisplay = {
+  channel: number; freq?: number; freqParam?: string; hold?: string; label?: string
+  /** Raw params set, for the evaluation only, to draw a second, reference
+   *  curve of the same cycle (`displayCurve`'s `overrides`): e.g. a patch's
+   *  modulation depths at 0, the shape its control points make with every
+   *  route off. The renderer posts it as layer `base`. */
+  base?: Record<string, number>
+  /** The control points the page draws and drags on this curve
+   *  (`site/controls.ts`); the renderer does not read it. */
+  controls?: ControlPoints
+}
+
+/** The control points of a spline a display draws, for the page's drag
+ *  handles. `params` are the spline's `c0 … c(K−1)` in order, each a knob;
+ *  `basis` says whether the curve passes through them (`catmull-rom`) or
+ *  they are a control polygon off it (`b-spline`). `clip` names the
+ *  `PhaseClip` width param when the spline is read through one: it then
+ *  sweeps its cycle over the first `width` of the clock's cycle and holds.
+ *  `modulated` says the drawn curve is not the plain spline of the params
+ *  (routes move it), so the handles show the params' own values, off the
+ *  curve. `range` is the plot's least half-height in output units. */
+export type ControlPoints = {
+  basis: 'catmull-rom' | 'b-spline'; params: string[]; clip?: string; modulated?: boolean; range?: number
+}
 
 /** A hold param's "not held" value, −2⁶², and the bound a held word must
  *  lie above, −2⁶¹. Both lie outside any clock word a display writes (a
@@ -38,9 +61,10 @@ export function holdWord(tau: bigint): number {
 
 /** Renderer → host: curve `index` of display list `generation` — `data`
  *  holds `points` samples of cycle `cycle` of the clock, starting at clock
- *  word `tau0` (kernel τ, Q48.16, as a decimal string). */
+ *  word `tau0` (kernel τ, Q48.16, as a decimal string). `layer` is `base`
+ *  for the display's reference curve (`CycleDisplay.base`), else `curve`. */
 export type Curve = {
-  type: 'curve'; generation: number; index: number; cycle: number; tau0: string; freq: number
+  type: 'curve'; generation: number; index: number; layer: 'curve' | 'base'; cycle: number; tau0: string; freq: number
   data: Float64Array
 }
 
@@ -165,9 +189,20 @@ export function cycleCurve(k: WasmKernel, rate: number, frame: number, channel: 
  *  drawn: no such channel, no positive frequency, or a clock law the host
  *  does not model. A `hold` that names no param of the kernel is refused
  *  (`build_patches.ts` checks it, so only a stale index gets here). This is
- *  what the renderer posts. */
+ *  what the renderer posts.
+ *
+ *  The curve shows every glided param at its target, the value its knob was
+ *  last set to, not wherever its ramp is: for the evaluation each glide's
+ *  start companion `#v0` takes its target `#v1`, so the ramp is the target
+ *  at every τ (`glideTargets`), and both go back after (`withParams`).
+ *  Without that, the drawn cycle (the one containing the playhead, which
+ *  lies before the newest splice) reads each ramp clamped at its start, the
+ *  value at the splice, and trails a drag. `overrides` sets further raw
+ *  params (named without the `param:` prefix) for the evaluation only, the
+ *  same way: a display's `base`. */
 export function displayCurve(k: WasmKernel, manifest: KernelManifest, frame: number, d: CycleDisplay,
-    points: number): { freq: number; cycle: bigint; taus: BigInt64Array; data: Float64Array } | null {
+    points: number, overrides?: Record<string, number>):
+    { freq: number; cycle: bigint; taus: BigInt64Array; data: Float64Array } | null {
   const clock = displayClock(k, manifest, d)
   if (clock === null || d.channel >= k.outputChannelCount) return null
   let hold: number | undefined
@@ -175,6 +210,42 @@ export function displayCurve(k: WasmKernel, manifest: KernelManifest, frame: num
     hold = k.paramIndex(`param:${d.hold}`)
     if (hold < 0) throw new RangeError(`display hold '${d.hold}' names no param of the kernel`)
   }
-  const c = cycleCurve(k, manifest.rate, frame, d.channel, clock.freq, points, clock.offset, hold)
+  const writes: Array<[number, number]> = glideTargets(k, manifest).map(({ v0, v1 }) => [v0, k.getParam(v1)])
+  for (const [name, value] of Object.entries(overrides ?? {})) {
+    const j = k.paramIndex(`param:${name}`)
+    if (j < 0) throw new RangeError(`display override '${name}' names no param of the kernel`)
+    writes.push([j, value])
+  }
+  const c = withParams(k, writes, () =>
+    cycleCurve(k, manifest.rate, frame, d.channel, clock.freq, points, clock.offset, hold))
   return c && { freq: clock.freq, ...c }
+}
+
+/** The glides a kernel of type `manifest` carries, as the port indices of
+ *  each one's start and target companions (`#v0`, `#v1`). The kernel reads a
+ *  glided param as `v0 + (v1 − v0)·s²(3 − 2s)`; with `v0 = v1` that is `v1`
+ *  exactly, at every τ. */
+export function glideTargets(k: WasmKernel, manifest: KernelManifest): Array<{ v0: number; v1: number }> {
+  const out: Array<{ v0: number; v1: number }> = []
+  for (const port of kernelParams(manifest)) {
+    const d = port.discipline
+    if (d?.discipline !== 'glide' || d.base === undefined) continue
+    const v0 = k.paramIndex(`param:${d.base}#v0`), v1 = k.paramIndex(port.name)
+    if (v0 >= 0 && v1 >= 0) out.push({ v0, v1 })
+  }
+  return out
+}
+
+/** Run `f` with the param inputs `writes` (port index, value) set, then put
+ *  back every value found there, in reverse order, also when `f` throws.
+ *  The kernel is pure and the renderer is one thread, so no chunk is ever
+ *  rendered under the temporary values. */
+export function withParams<T>(k: WasmKernel, writes: Array<[number, number]>, f: () => T): T {
+  const saved: Array<[number, number]> = []
+  try {
+    for (const [j, v] of writes) { saved.push([j, k.getParam(j)]); k.setParam(j, v) }
+    return f()
+  } finally {
+    for (let i = saved.length - 1; i >= 0; i--) k.setParam(saved[i]![0], saved[i]![1])
+  }
 }

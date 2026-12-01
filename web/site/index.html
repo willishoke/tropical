@@ -3,93 +3,155 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>tropical — browser demo</title>
+  <title>tropical — patches as functions of time</title>
+  <meta name="description" content="tropical compiles audio patches to one pure function of time. This page runs them as WebAssembly and draws their curves by evaluating that function directly.">
+  <!-- An inline icon, so the browser does not ask for /favicon.ico (a 404 on a plain static host). -->
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b0f14'/%3E%3Cpath d='M4 20 C9 4 13 4 16 16 S23 28 28 12' fill='none' stroke='%235ee1c0' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
   <style>
     :root {
       --bg: #0b0f14;
       --fg: #e6e9ec;
-      --muted: #7c8894;
+      --muted: #8a96a2;
+      --faint: #5b6773;
       --accent: #5ee1c0;
       --accent-dim: #2d6b5b;
+      --base: #c9a35e;
       --panel: #121821;
       --border: #1f2a36;
+      --error: #ff6b6b;
+      --sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+      --mono: 'SF Mono', Menlo, Consolas, monospace;
     }
     * { box-sizing: border-box; }
+    html { -webkit-text-size-adjust: 100%; }
     body {
-      margin: 0; padding: 2rem 1.5rem;
-      background: var(--bg); color: var(--fg);
-      font: 14px/1.5 -apple-system, BlinkMacSystemFont, 'SF Mono', Menlo, monospace;
-      max-width: 720px; margin-inline: auto;
+      margin: 0; background: var(--bg); color: var(--fg);
+      font: 15px/1.55 var(--sans);
     }
-    h1 { font-size: 1.4rem; letter-spacing: 0.02em; margin: 0 0 0.5rem; }
-    header p { color: var(--muted); margin: 0 0 2rem; }
-    .controls { display: flex; gap: 0.5rem; align-items: center; margin-bottom: 1.5rem; flex-wrap: wrap; }
-    button {
+    main { max-width: 760px; margin: 0 auto; padding: 2.5rem 1.25rem 2rem; }
+    a { color: var(--accent); }
+    code, .mono { font-family: var(--mono); font-size: 0.92em; }
+
+    .intro h1 { font: 600 1.6rem/1.2 var(--mono); letter-spacing: 0.02em; margin: 0 0 1rem; }
+    .intro h1 span { color: var(--muted); font-weight: normal; font-size: 0.95rem; letter-spacing: 0; margin-left: 0.5rem; }
+    .intro p { margin: 0 0 0.8rem; max-width: 64ch; }
+    .intro .links { color: var(--muted); font-size: 13px; }
+
+    .player { margin-top: 2rem; border-top: 1px solid var(--border); padding-top: 1.5rem; }
+    .patch-bar { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+    .patch-list { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+    button, select {
       background: var(--panel); color: var(--fg);
-      border: 1px solid var(--border);
-      padding: 0.5rem 1rem; border-radius: 4px;
-      font: inherit; cursor: pointer;
+      border: 1px solid var(--border); border-radius: 4px;
+      font: 14px var(--sans); padding: 0.45rem 0.8rem; cursor: pointer;
     }
-    button:hover { border-color: var(--accent-dim); }
+    button:hover, select:hover { border-color: var(--accent-dim); }
     button:disabled { opacity: 0.4; cursor: not-allowed; }
-    button.primary { border-color: var(--accent); color: var(--accent); }
-    select {
-      background: var(--panel); color: var(--fg);
-      border: 1px solid var(--border);
-      padding: 0.5rem; border-radius: 4px;
-      font: inherit; min-width: 200px;
-    }
-    .patch-meta { color: var(--muted); margin-top: 0.5rem; font-size: 13px; }
-    .status {
-      border-top: 1px solid var(--border);
-      margin-top: 2rem; padding-top: 1rem;
-      color: var(--muted); font-size: 12px;
-    }
-    .status strong { color: var(--accent); font-weight: normal; }
-    .error { color: #ff6b6b; }
-    .knobs { display: grid; gap: 0.6rem; margin-top: 1.5rem; }
-    .knob {
-      display: grid; grid-template-columns: 7rem 1fr 6.5rem;
-      align-items: center; gap: 0.75rem;
-    }
-    .knob span { color: var(--muted); }
-    .knob input[type=range] { width: 100%; accent-color: var(--accent); }
-    .knob output { text-align: right; font-variant-numeric: tabular-nums; }
-    .curve { margin: 1.5rem 0 0; }
+    button:focus-visible, select:focus-visible, summary:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .patch-list button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+    .more { color: var(--muted); font-size: 13px; display: flex; gap: 0.4rem; align-items: center; }
+    .more select { font-size: 13px; padding: 0.35rem 0.5rem; color: var(--muted); }
+
+    .patch-head { display: flex; flex-wrap: wrap; gap: 0.75rem 1rem; align-items: baseline; margin: 1.5rem 0 0.4rem; }
+    .patch-head h2 { font-size: 1.2rem; margin: 0; }
+    #play-btn { border-color: var(--accent); color: var(--accent); min-width: 5.5rem; }
+    #play-btn.playing { color: var(--fg); border-color: var(--border); }
+    .numbers { color: var(--muted); font: 12px var(--mono); }
+    .patch-desc { margin: 0 0 1rem; max-width: 64ch; }
+
+    .curves { display: grid; gap: 1rem; }
+    .curve { margin: 0; }
+    .curve-head { display: flex; justify-content: space-between; gap: 1rem; align-items: baseline; margin-bottom: 0.3rem; }
+    .curve-head strong { font-weight: 600; font-size: 14px; }
+    .curve-head span { color: var(--muted); font-size: 12px; text-align: right; }
     .curve canvas {
-      display: block; width: 100%; height: 140px;
+      display: block; width: 100%; height: 170px; touch-action: none;
       background: var(--panel); border: 1px solid var(--border); border-radius: 4px;
     }
-    .curve figcaption { color: var(--muted); font-size: 12px; margin: 0.4rem 0 0; }
-    @media (max-width: 480px) {
-      .knob { grid-template-columns: 5rem 1fr 5rem; gap: 0.5rem; }
+    .curve figcaption { color: var(--faint); font-size: 12px; margin: 0.35rem 0 0; }
+    .curve figcaption .legend-base { color: var(--base); }
+    .curve figcaption .legend-curve { color: var(--accent); }
+
+    .knobs { display: grid; gap: 0.55rem; margin-top: 1.25rem; }
+    .knob { display: grid; grid-template-columns: 8.5rem 1fr 6rem; align-items: center; gap: 0.75rem; }
+    .knob span { color: var(--muted); font-size: 13px; }
+    .knob input[type=range] { width: 100%; accent-color: var(--accent); margin: 0; }
+    .knob output { text-align: right; font: 12px var(--mono); font-variant-numeric: tabular-nums; }
+    details { margin-top: 1.25rem; border-top: 1px solid var(--border); padding-top: 0.75rem; }
+    summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+    details .knobs { margin-top: 0.75rem; }
+    .how p { color: var(--muted); font-size: 13px; max-width: 70ch; margin: 0.6rem 0 0; }
+
+    footer.status {
+      margin-top: 2.5rem; padding-top: 0.75rem; border-top: 1px solid var(--border);
+      color: var(--faint); font: 11px/1.6 var(--mono); overflow-wrap: anywhere;
+    }
+    .error { color: var(--error); }
+
+    @media (max-width: 520px) {
+      main { padding: 1.5rem 1rem 1.5rem; }
+      .intro h1 span { display: block; margin: 0.3rem 0 0; }
+      .knob { grid-template-columns: 6rem 1fr 4.5rem; gap: 0.5rem; }
+      .curve canvas { height: 150px; }
+      .curve-head { flex-direction: column; gap: 0; }
+      .curve-head span { text-align: left; }
     }
   </style>
 </head>
 <body>
-  <header>
-    <h1>tropical</h1>
-    <p>Realtime audio synthesis — running in your browser via WebAssembly.</p>
+<main>
+  <header class="intro">
+    <h1>tropical<span>patches as functions of time</span></h1>
+    <p>tropical is a compiler for audio patches. A patch (oscillators,
+      envelopes and the wires between them) compiles to one pure function of
+      time, <code>f(τ, params)</code>. It carries no state from one sample to
+      the next: no running phase, no filter memory. This page runs the
+      compiled functions in your browser as WebAssembly.</p>
+    <p>The curves below are that function, evaluated directly. To draw one
+      cycle, the page asks the kernel for its output at 512 chosen moments;
+      nothing is recorded or analysed. Drag a point on a curve to change the
+      parameter behind it, and the next curve is the kernel again.</p>
+    <p>Because the output depends only on τ, any moment can be computed in any
+      order. The player renders ahead, and when a knob moves it renders again
+      from the exact sample where the change lands; on the spline patches a
+      frequency keeps its phase and other values ramp over 30 ms, so a move
+      does not click. The same compiled plan runs on an LLVM JIT and on Metal
+      too, and the tests hold this WebAssembly to the JIT sample for
+      sample.</p>
+    <p class="links"><a href="https://github.com/willishoke/tropical">Source on GitHub</a></p>
   </header>
 
-  <div class="controls">
-    <select id="patch-select"></select>
-    <button id="play-btn" class="primary" disabled>Start audio</button>
-    <button id="stop-btn" disabled>Stop</button>
-  </div>
+  <section class="player" aria-label="Player">
+    <div class="patch-bar">
+      <nav id="patch-list" class="patch-list" aria-label="Patches"></nav>
+      <label class="more">More: <select id="patch-other" aria-label="More patches"></select></label>
+    </div>
 
-  <p id="patch-meta" class="patch-meta"></p>
+    <div class="patch-head">
+      <h2 id="patch-title"></h2>
+      <button id="play-btn" disabled>Play</button>
+      <span id="patch-numbers" class="numbers"></span>
+    </div>
+    <p id="patch-desc" class="patch-desc"></p>
 
-  <div id="curves"></div>
+    <div id="curves" class="curves"></div>
+    <div id="knobs" class="knobs"></div>
 
-  <div id="knobs" class="knobs"></div>
+    <details id="all-params" hidden>
+      <summary id="all-params-summary">All parameters</summary>
+      <div id="point-knobs" class="knobs"></div>
+    </details>
+    <details id="how" class="how" hidden>
+      <summary>How it works</summary>
+      <p id="patch-details"></p>
+    </details>
+  </section>
 
-  <div class="status">
-    <div>Status: <strong id="status">loading</strong></div>
-    <div id="info"></div>
+  <footer class="status">
+    <div>status: <span id="status">loading</span> <span id="info"></span></div>
     <div id="error" class="error"></div>
-  </div>
-
-  <script type="module" src="./app.js"></script>
+  </footer>
+</main>
+<script type="module" src="./app.js"></script>
 </body>
 </html>
