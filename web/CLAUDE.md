@@ -324,12 +324,41 @@ build on a display whose channel or param the kernel does not have.
   one τ, so sweeping τ across a cycle also advances every other clock by
   the same span of time. Across one 220 Hz cycle of `spline-voice`'s output
   the envelope changes its peak by up to 29% at the defaults (85% at pitch
-  55), and a short pulse can be shorter than the cycle. Drawing "the
-  output's shape at τ₀, modulators frozen" needs the oscillator's phase as
-  a kernel input separate from τ, which the port does not have. The
-  smallest change that would give it: an optional second per-frame input
-  on the port (say `phase:i64q16[N]`, defaulting to τ) that the compiler
-  routes to the clocks a display names. Not built.
+  55), and a short pulse can be shorter than the cycle.
+- **Held modulators.** A patch can draw "the output's shape at τ₀,
+  modulators frozen" with no port change. Its modulator clocks read
+  `clk: select(hold > −2⁶¹, toInt(hold), clock)` from a float param `hold`
+  whose default is −2⁶² (`HOLD_ABOVE` and `HOLD_OFF` in `curve.ts`), and
+  the display names it: `{…, "hold": "hold_tau"}`. The curve
+  (`displayCurve`, the renderer's path) writes the clock word of its first
+  point there, evaluates its cycle, and restores the param, also when the
+  evaluation throws. The word is an integer-valued f64, exact below 2⁵³
+  (frame 2³⁷); `holdWord` refuses any other, so a held word always lies
+  above −2⁶¹ and is never read as "not held", including a negative one
+  (an anchored clock's offset can put the first point before τ = 0). Both
+  bounds are powers of two, exact in binary64 and binary32. The audio-rate
+  clocks still read τ, so the sweep covers the audible cycle while the
+  held clocks stay at τ₀; the first point is the sound at τ₀ bit for bit.
+  The kernel is pure and the write is undone before the next chunk, so the
+  audio does not see it. `spline-mod` holds its LFO and its envelope: at
+  30 ms in, its unheld wave sweep differs from the held one by up to 0.12
+  (`spline_mod.test.ts`). Its PM modulator reads τ and is not held, which
+  is right at an integer `ratio` (it repeats every wave cycle); at any other
+  ratio its phase against the wave differs from cycle to cycle, so the held
+  curve changes from one round to the next. The `select` costs nothing
+  measurable. The patch has to wire every modulator clock to the param and
+  nothing checks that it did; a clock it missed is drawn swept.
+  `build_patches.ts` requires the param to be a raw f64 that is not a knob.
+  Limits: the param is a float because Metal binds params as f32 slots and
+  refuses an `int` one, and because the core typed-kernel gate
+  (`Tropicaltest/KernelType.lean`) still expects every corpus param to be
+  f64. In a `--float f32` artifact the held word is exact only below 2²⁴,
+  under 256 frames. A clock whose `clk` is a `select` cannot take the
+  `anchor` discipline, which holds on the sample clock only, so a held
+  modulator's rate is raw. A clock spelling the compiler knows (say
+  `{op:'clock', held:true}`), lowered to the same `select` on a hidden
+  port word, would lift these: nothing to wire by hand, an anchor check
+  that can treat it as the sample clock, and a word bound as an integer.
 - **Cost.** A curve is 512 kernel frames. At most one round of curves runs
   per 33 ms; a knob write marks the curves stale and is coalesced into the
   next round; no round runs while the renderer is behind its lookahead, and
@@ -341,7 +370,9 @@ build on a display whose channel or param the kernel does not have.
   (see the per-chunk cost table in `render_ahead.test.ts`, which also times
   one curve): negligible for the spline patches. It is not counted in
   `controlBudget`: the spline patches' curves cost about 40 µs each (about
-  0.3% of a core for two at 30 rounds a second); a patch as heavy as
+  0.3% of a core for two at 30 rounds a second); `spline-mod`'s three cost
+  50–60 µs each here and 61–115 µs on CI, so 0.5–1% of a core at 30 rounds
+  a second; a patch as heavy as
   `spectral-filter-fm` (about 560 µs a
   curve) declares no display.
 
@@ -413,6 +444,16 @@ compare the kernel's output against the JIT (`WasmKernel.render` vs
   (compiled from the source with the disciplines removed) exceed 1.5× at
   some value of each knob (a raw jump's size depends on where the phase
   lands).
+- `spline_mod.test.ts` — the shipped `spline-mod`: wasm ≡ JIT on all four
+  channels at τ = 0 and ten hours in; every route (LFO → four control
+  points, envelope → `PhaseClip` width, B-spline → integer phase) equals an
+  f64 model of the patch built from τ alone; the wave at knot 1 is
+  `c1 + morph · lfo(τ)` against the kernel's own LFO tap and swings over an
+  LFO cycle; the held curve, drawn from the shipped display entry through
+  `displayCurve`, is the model with the LFO and the envelope frozen at τ₀;
+  `hold_tau` is restored after it (also when `renderAt` throws), leaving
+  `render` a fresh kernel's; a negative word (an anchored offset before
+  τ = 0) is held, not swept; `holdWord` refuses a word it cannot hold.
 - `render_at.test.ts` — `renderAt` on a two-channel kernel: one period of
   two spline oscillators (Catmull-Rom, K = 12; B-spline, K = 5) at 1000
   fractional-frame τ values equals the f64 reference spline at each τ's

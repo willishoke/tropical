@@ -60,5 +60,25 @@
       {"param": "lfo", "label": "LFO rate", "min": 0.1, "max": 400, "log": true, "unit": "Hz"},
       {"param": "depth", "label": "depth", "min": 0, "max": 1},
       {"param": "level", "label": "level", "min": 0, "max": 0.35}
+    ] },
+  {"slug": "spline-mod", "title": "Spline Mod", "description": "Splines modulating splines, every route compiled into the kernel and scaled by a depth knob. An 8-point Catmull-Rom wave is read through PhaseClip by the pitch clock. A slow B-spline LFO moves four of its control points (morph). A B-spline envelope, read through PhaseClip by the pulse clock, sets the loudness and narrows the wave's own PhaseClip, so the wave sweeps its whole cycle in less than a period and then holds (phase distortion: brighter at the envelope's peak). A B-spline modulator at pitch × ratio adds to the wave's integer phase (phase modulation). The wave curve holds the LFO and the envelope at the instant its cycle starts (the hold_tau param), so it is the shape you hear now (the PM modulator is not held: at a non-integer ratio the curve changes from cycle to cycle); the other two curves are the modulators over their own cycles. Knobs are raw writes; the compiler refuses an anchor here, because the LFO and pulse clocks read the hold select rather than τ and pitch also feeds pitch × ratio. A frequency knob (pitch, PM ratio, LFO rate, pulse rate) moves its clock's phase by Δinc·τ and clicks; the other knobs step the output only by their own change.", "audio": [0], "displays": [{"channel": 1, "freqParam": "pitch", "hold": "hold_tau", "label": "the wave (morphed, warped, phase-modulated), one cycle of the pitch clock, LFO and envelope held"}, {"channel": 2, "freqParam": "lfo", "label": "LFO (moves c1, c3, c5, c7), one cycle of the LFO clock"}, {"channel": 3, "freqParam": "rate", "label": "envelope (loudness and phase warp), one cycle of the pulse clock"}],
+    "knobs": [
+      {"param": "pitch", "label": "pitch", "min": 55, "max": 880, "log": true, "unit": "Hz"},
+      {"param": "c0", "label": "c0", "min": -1, "max": 1},
+      {"param": "c1", "label": "c1", "min": -1, "max": 1},
+      {"param": "c2", "label": "c2", "min": -1, "max": 1},
+      {"param": "c3", "label": "c3", "min": -1, "max": 1},
+      {"param": "c4", "label": "c4", "min": -1, "max": 1},
+      {"param": "c5", "label": "c5", "min": -1, "max": 1},
+      {"param": "c6", "label": "c6", "min": -1, "max": 1},
+      {"param": "c7", "label": "c7", "min": -1, "max": 1},
+      {"param": "lfo", "label": "LFO rate", "min": 0.05, "max": 20, "log": true, "unit": "Hz"},
+      {"param": "morph", "label": "LFO → c1 c3 c5 c7", "min": 0, "max": 1},
+      {"param": "rate", "label": "pulse rate", "min": 0.1, "max": 20, "log": true, "unit": "Hz"},
+      {"param": "width", "label": "pulse width", "min": 0.01, "max": 1},
+      {"param": "pd", "label": "envelope → phase warp", "min": 0, "max": 0.95},
+      {"param": "ratio", "label": "PM ratio", "min": 0.5, "max": 8},
+      {"param": "pm", "label": "PM depth", "min": 0, "max": 0.5},
+      {"param": "level", "label": "level", "min": 0, "max": 0.4}
     ] }
 ]

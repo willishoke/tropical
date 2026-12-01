@@ -9,6 +9,10 @@ The browser player ships two spline patches, `web/patches/spline-voice.json`
 and `spline-tremolo.json`, and draws one cycle of each spline, tapped as
 its own output channel, from the kernel itself (`web/CLAUDE.md`, "The curve
 display").
+A third, `spline-mod.json`, patches splines into splines: an LFO spline
+moves four control points of the wave, an envelope spline narrows the
+wave's `PhaseClip` width, and a third spline adds to its integer phase,
+each route scaled by a depth knob (`tests/web/spline_mod.test.ts`).
 
 A spline is a shape read by a phase. It is a function of one phase
 coordinate, not a parametric Bézier curve. Every spline is periodic. At
@@ -137,10 +141,13 @@ Per sample, per spline:
 - four `index` reads;
 - about 12 multiply-adds;
 - one divide;
-- the table pack, `K + 3` stores, only when a control varies within a
-  kernel call. When the controls are `param:` slots, the pack is stage 0 and
-  runs once per call, in the port kernel's prologue (checked with
-  `TROPICAL_STAGE0_DUMP` on the `spline-live` patch, 2026-11-25).
+- the table pack, `K + 3` stores. When the controls are `param:` slots,
+  the pack's inputs are stage 0 and are computed once per call, in the port
+  kernel's prologue (checked with `TROPICAL_STAGE0_DUMP` on the
+  `spline-live` patch, 2026-11-25). The stores themselves stay in the frame
+  loop: after `opt -O2` on the dumped `spline-voice` kernel, only the loads
+  of the control values are hoisted (2026-11-30). A control wired from a
+  signal (`spline-mod`'s LFO route) adds its own per-frame arithmetic.
 
 `index` keeps its generic bounds check: two compares and a select per read.
 The check never fires, since `i ∈ [0, K)` and `i + 3 ≤ K + 2` hold by
