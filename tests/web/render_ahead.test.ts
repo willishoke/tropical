@@ -229,12 +229,16 @@ describe('render-ahead playout (virtual time, no audio device)', () => {
     ['spline-tremolo', 'param:pitch', [175, 196, 247, 330]],
     ['spline-tremolo', 'param:lfo', [4.3, 5.5, 8, 13]],
   ] as const
-  /** The largest step within `w` frames of the splice `S`, against the
-   *  steady-state largest step: the largest of every other step. The ratio
-   *  is at most 1 exactly when the step across the splice is no larger than
-   *  a step the patch takes anyway. */
-  const spliceRatio = (out: Float32Array, S: number, steady: number, w = 256) => {
-    const splice = maxStep(out.subarray(S - w, S + w))
+  /** Frames either side of the splice that count as "around" it. */
+  const W = 256
+  /** The largest step within `W` frames of the splice `S`, against the
+   *  steady-state largest step `steady`: the largest step of the same patch
+   *  outside that window (before it at the old value, after it at the new
+   *  one). The window is excluded from `steady`, so the ratio measures the
+   *  splice: above 1 when the window holds a step the patch does not take
+   *  anywhere else. */
+  const spliceRatio = (out: Float32Array, S: number, steady: number) => {
+    const splice = maxStep(out.subarray(S - W, S + W))
     return { splice, steady, ratio: splice / steady }
   }
   const knobRows: string[] = []
@@ -245,8 +249,8 @@ describe('render-ahead playout (virtual time, no audio device)', () => {
 
   // spline-voice's envelope is silent for the second half of each 2 Hz pulse
   // (its hold value is 0), so each write lands about a quarter of a pulse in,
-  // where the voice is loud: 10.1 s plus the knob latency, and ten hours
-  // plus 6000 frames.
+  // where the voice is loud: 10.1 s plus the knob latency, and, in place,
+  // ten hours plus 50 100 frames (50 100 mod 22 050 = 6000, 0.27 of a pulse).
   test('spline patches: a frequency knob moved mid-playout is continuous (anchored); raw, it jumps', async () => {
     const dur = 12_000, at = 10_100
     for (const [slug, name, values] of FREQ_KNOBS) {
@@ -271,9 +275,10 @@ describe('render-ahead playout (virtual time, no audio device)', () => {
           // nothing changes before the splice; anchored, the phase is
           // continuous, so the sample at the splice is still the old one
           expect(firstDiff(base.out, moved.out)).toBeGreaterThanOrEqual(raw ? S : S + 1)
-          // every step but the one across the splice: the patch before it
-          // (past the fade-in) and after it, at the new value
-          const steady = Math.max(maxStep(base.out, base.origin + 2 * 2048), maxStep(moved.out, S + 1))
+          // the patch before the window (past the fade-in) and after it, at
+          // the new value
+          const steady = Math.max(
+            maxStep(base.out.subarray(base.origin + 2 * 2048, S - W)), maxStep(moved.out.subarray(S + W)))
           result[raw ? 'raw' : 'anchor'] = spliceRatio(moved.out, S, steady)
         }
         const r = result.raw!, a = result.anchor!
@@ -286,7 +291,6 @@ describe('render-ahead playout (virtual time, no audio device)', () => {
   })
 
   test('spline patches: a frequency knob written ten hours in is continuous (anchored); raw, it jumps', async () => {
-    const far = 10 * 3600 * 44100 + 6000
     for (const [slug, name, values] of FREQ_KNOBS) {
       const audio = audioOf(slug)
       let worstRaw = 0
@@ -295,6 +299,7 @@ describe('render-ahead playout (virtual time, no audio device)', () => {
         for (const raw of [true, false]) {
           const { k, m } = raw ? await loadFrom(scratch, compileRaw(slug)) : await load(slug)
           const N = m.rate // one second either side of the write
+          const far = 10 * 3600 * m.rate + 6000 // the write is at far + N
           const out = new Float32Array(2 * N)
           k.seek(far)
           k.process([out.subarray(0, N)], N, audio)
@@ -308,12 +313,12 @@ describe('render-ahead playout (virtual time, no audio device)', () => {
             fresh.process([ref], 1, audio)
             expect(out[N]).toBe(ref[0]!)
           }
-          // every step but the one across the write
-          const steady = Math.max(maxStep(out.subarray(0, N)), maxStep(out, N + 1))
+          // the patch before the window and after it, at the new value
+          const steady = Math.max(maxStep(out.subarray(0, N - W)), maxStep(out.subarray(N + W)))
           result[raw ? 'raw' : 'anchor'] = spliceRatio(out, N, steady)
         }
         const r = result.raw!, a = result.anchor!
-        knobRow(slug, name, value, 'in place, τ = 10 h', r, a)
+        knobRow(slug, name, value, 'in place, τ = 10 h + 50 100 frames', r, a)
         expect(a.ratio).toBeLessThanOrEqual(1)
         worstRaw = Math.max(worstRaw, r.ratio)
       }

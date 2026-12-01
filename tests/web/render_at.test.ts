@@ -344,11 +344,11 @@ const shippedSplines = ['spline-voice', 'spline-tremolo'].every((slug) => exists
         const b = displayCurve(k, m, start + Math.floor(0.9 * span), d, P)!
         expect(b.cycle).toBe(a.cycle)
         for (let j = 0; j < P; j++) expect(b.data[j]).toBe(a.data[j]!)
-        const later = displayCurve(k, m, FAR + 44100 * 60, d, P)!
+        const later = displayCurve(k, m, FAR + m.rate * 60, d, P)!
         expect(later.cycle > a.cycle).toBe(true)
         expect(maxDiff(later.data, a.data)).toBeLessThan(1e-5)
         // the grid is the one cycleTaus gives for this clock
-        expect(later.taus).toEqual(cycleTaus(inc, FAR + 44100 * 60, P, offset).taus)
+        expect(later.taus).toEqual(cycleTaus(inc, FAR + m.rate * 60, P, offset).taus)
       }
     }
   })
