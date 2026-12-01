@@ -101,8 +101,8 @@ export type SimConfig = {
   durationMs: number
   /** The AudioContext's rate, which sets the quantum period and the
    *  renderer's clock (default: the kernel's own rate). A kernel frame is a
-   *  context frame: render-ahead refuses a kernel compiled for another rate,
-   *  and the direct processor plays it at the ratio. */
+   *  context frame, so a kernel compiled for another rate plays at the ratio
+   *  of its pitch and tempo, on either player. */
   contextRate?: number
   /** Stalls of the thread that renders the kernel. */
   stalls?: Stall[]

@@ -8,17 +8,18 @@
  * `rate`) and the browser resamples the context's output to the device.
  *
  *  1. `startHost` on simulated 48 kHz hardware (a stand-in `AudioContext`):
- *     asked for the kernels' 44.1 kHz it opens the context at 44.1 kHz and
- *     the renderer and worklet run at it; with no rate the context runs at
- *     48 kHz and a 44.1 kHz kernel is refused at `loadPatch`, never played
- *     sharp; a browser that ignores the rate is refused.
- *  2. Measured in virtual time (`playout_sim.ts`): spline-voice's wave tap
- *     plays 220 Hz and its envelope pulses at 2 Hz in context time when the
- *     context runs at the kernel's rate, and 8.8% sharp and fast when a
- *     44.1 kHz kernel plays at a 48 kHz context (the player before this
- *     change, which opened the context at the device's rate). Render-ahead
- *     refuses that pairing; a kernel compiled for 48 kHz (`--rate 48000`)
- *     plays 220 Hz at a 48 kHz context.
+ *     asked for the kernels' rate (44.1 kHz) it opens the context there and
+ *     the renderer and worklet run at it. A browser that ignores the rate
+ *     (or no rate asked) gives a 48 kHz context: the host still plays, and
+ *     `pitchRatio` reports how far off (48000/44100), for the page's notice.
+ *  2. Measured in virtual time (`playout_sim.ts`), through render-ahead:
+ *     spline-voice's wave tap plays 220 Hz and its envelope pulses at 2 Hz
+ *     in context time when the context runs at the kernel's rate. The same
+ *     kernel at a 48 kHz context plays 8.8% sharp and fast, as `pitchRatio`
+ *     says: that is what the player did on 48 kHz hardware before this
+ *     change (it opened the context at the device's rate), and what the
+ *     fallback plays now in a browser that ignores the rate. A kernel
+ *     compiled for 48 kHz (`--rate 48000`) plays 220 Hz at a 48 kHz context.
  *  3. Every patch in the shipped index carries its kernel's rate.
  *
  * Needs web/dist/patches (`bun web/build_patches.ts`) and diffcli.
@@ -104,31 +105,36 @@ describe('startHost on 48 kHz hardware', () => {
 
   ;(shipped ? test : test.skip)('opens the context at the kernels\' rate; the renderer and worklet run at it', async () => {
     const m = manifestOf('spline-voice')
-    expect(m.rate).toBe(44100)
+    expect(m.rate).not.toBe(FakeAudioContext.hardwareRate)
     const host = await startHost({ ...urls, sampleRate: m.rate })
     const ctx = FakeAudioContext.last!
-    expect(ctx.options?.sampleRate).toBe(44100)
-    expect(host.rate).toBe(44100)
-    expect(host.context.sampleRate).toBe(44100)
+    expect(ctx.options?.sampleRate).toBe(m.rate)
+    expect(host.rate).toBe(m.rate)
+    expect(host.requestedRate).toBe(m.rate)
+    expect(host.context.sampleRate).toBe(m.rate)
+    expect(host.pitchRatio(m.rate)).toBe(1)
     const init = FakeWorker.last!.posted.find((p) => p.type === 'init')!
-    expect(init.rate).toBe(44100) // the renderer's frames are the kernel's
+    expect(init.rate).toBe(m.rate) // the renderer's frames are the kernel's
     host.loadPatch(new ArrayBuffer(8), m, [0])
     expect(FakeWorker.last!.posted.some((p) => p.type === 'load')).toBe(true)
   })
 
-  ;(shipped ? test : test.skip)('with no rate the context runs at the device\'s, and a 44.1 kHz kernel is refused, never played sharp', async () => {
-    const host = await startHost({ ...urls })
-    expect(FakeAudioContext.last!.options?.sampleRate).toBeUndefined()
-    expect(host.rate).toBe(48000)
-    expect(() => host.loadPatch(new ArrayBuffer(8), manifestOf('spline-voice'), [0]))
-      .toThrow(/compiled for 44100 Hz and the AudioContext runs at 48000 Hz/)
-    expect(FakeWorker.last!.posted.some((p) => p.type === 'load')).toBe(false)
-  })
-
-  test('a browser that does not honour the rate is refused (and its context closed)', async () => {
+  ;(shipped ? test : test.skip)('a browser that ignores the rate still plays, at the device\'s rate, and reports how far off', async () => {
     FakeAudioContext.honoursRate = false
-    await expect(startHost({ ...urls, sampleRate: 44100 })).rejects.toThrow(/asked for an AudioContext at 44100 Hz and got 48000 Hz/)
-    expect(FakeAudioContext.last!.closed).toBe(true)
+    const m = manifestOf('spline-voice')
+    const host = await startHost({ ...urls, sampleRate: m.rate })
+    expect(FakeAudioContext.last!.options?.sampleRate).toBe(m.rate) // it was asked
+    expect(FakeAudioContext.last!.closed).toBe(false)
+    expect(host.rate).toBe(48000)
+    expect(host.requestedRate).toBe(m.rate)
+    expect(host.pitchRatio(m.rate)).toBe(48000 / m.rate)
+    host.loadPatch(new ArrayBuffer(8), m, [0])
+    expect(FakeWorker.last!.posted.some((p) => p.type === 'load')).toBe(true)
+    // with no rate asked, the same: the device's rate, and the ratio
+    const plain = await startHost({ ...urls })
+    expect(FakeAudioContext.last!.options?.sampleRate).toBeUndefined()
+    expect(plain.requestedRate).toBeUndefined()
+    expect(plain.pitchRatio(m.rate)).toBe(48000 / m.rate)
     await expect(startHost({ ...urls, sampleRate: -1 })).rejects.toThrow(RangeError)
   })
 })
@@ -177,20 +183,21 @@ function compileAt(slug: string, rate: number): { wasm: Uint8Array; m: KernelMan
     wasm: new Uint8Array(readFileSync(join(distDir, 'spline-voice.wasm'))), m: manifestOf('spline-voice'),
   })
 
-  test('a 44.1 kHz kernel at the 44.1 kHz context the host opens plays 220 Hz and 2 Hz; at a 48 kHz context it played 8.8% sharp', async () => {
+  test('the shipped kernel at the context the host opens plays 220 Hz and 2 Hz; at a 48 kHz context, 8.8% sharp and fast', async () => {
     const { wasm, m } = shippedVoice()
-    const before = await heard(wasm, m, 48000, 'direct') // the context at the device's rate
-    const after = await heard(wasm, m, m.rate, 'ahead')  // the context at the kernel's rate
-    console.log(`  spline-voice on 48 kHz hardware: before ${before.pitch.toFixed(3)} Hz pitch, ${before.pulse.toFixed(4)} Hz pulse; ` +
-      `after ${after.pitch.toFixed(3)} Hz, ${after.pulse.toFixed(4)} Hz`)
-    expect(Math.abs(before.pitch / PITCH - 48000 / 44100)).toBeLessThan(1e-4)
-    expect(Math.abs(before.pulse / PULSE - 48000 / 44100)).toBeLessThan(1e-3)
-    expect(Math.abs(after.pitch - PITCH)).toBeLessThan(0.01)
-    expect(Math.abs(after.pulse - PULSE)).toBeLessThan(0.001)
-    // render-ahead refuses to play a kernel at another rate
-    const k = await WasmKernel.instantiate(wasm, m)
-    expect(() => simulate({ kernel: k, manifest: m, contextRate: 48000, variant: 'ahead', audio: [0], durationMs: 100 }))
-      .toThrow(/compiled for 44100 Hz and the player runs at 48000 Hz/)
+    expect(m.rate).not.toBe(48000)
+    // render-ahead, the context at the device's 48 kHz: the player before
+    // this change on 48 kHz hardware, and the fallback in a browser that
+    // ignores the rate
+    const device = await heard(wasm, m, 48000, 'ahead')
+    // render-ahead, the context at the kernel's rate: the host now
+    const kernel = await heard(wasm, m, m.rate, 'ahead')
+    console.log(`  spline-voice, render-ahead: context at 48000 Hz ${device.pitch.toFixed(3)} Hz pitch, ${device.pulse.toFixed(4)} Hz pulse; ` +
+      `context at the kernel's ${m.rate} Hz ${kernel.pitch.toFixed(3)} Hz, ${kernel.pulse.toFixed(4)} Hz`)
+    expect(Math.abs(device.pitch / PITCH - 48000 / m.rate)).toBeLessThan(1e-4)
+    expect(Math.abs(device.pulse / PULSE - 48000 / m.rate)).toBeLessThan(1e-3)
+    expect(Math.abs(kernel.pitch - PITCH)).toBeLessThan(0.01)
+    expect(Math.abs(kernel.pulse - PULSE)).toBeLessThan(0.001)
   })
 
   test('a kernel compiled for 48 kHz plays 220 Hz and 2 Hz at a 48 kHz context', async () => {

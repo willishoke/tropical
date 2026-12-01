@@ -7,7 +7,9 @@
  *     rate (`sampleRate`): a kernel frame is a context frame, so the context
  *     must run at the rate the kernel was compiled for, and the browser
  *     resamples the context's output to the device's rate. Pitch and tempo
- *     are then exact on any hardware.
+ *     are then exact on any hardware. A browser that ignores the rate gives
+ *     a context at the device's rate; the host still plays (`rate` says what
+ *     it got), at `rate / kernel rate` of the kernel's pitch and tempo.
  *   - Load the worklet bundle and register 'tropical-processor'
  *   - Start the render-ahead Worker and hand it and the worklet the two ends
  *     of a MessageChannel, so chunks and playhead reports bypass this thread
@@ -34,9 +36,16 @@ export type TropicalHost = {
    *  A kernel with more than one channel must name them (refused otherwise);
    *  a one-channel kernel needs no list. */
   loadPatch(wasm: ArrayBuffer, manifest: KernelManifest, audio?: number[]): void
-  /** The rate the context runs at, which a loaded kernel must be compiled
-   *  for (`loadPatch` refuses another). */
+  /** The rate the context runs at. A kernel compiled for another rate
+   *  plays at `rate / manifest.rate` of its pitch and tempo (nothing in the
+   *  player resamples); `pitchRatio` gives that factor. */
   readonly rate: number
+  /** The rate the host asked the browser for (`sampleRate`), if any. It
+   *  differs from `rate` when the browser ignored it. */
+  readonly requestedRate: number | undefined
+  /** How far off its own pitch and tempo a kernel compiled for
+   *  `kernelRate` plays here: `rate / kernelRate`, 1 when they match. */
+  pitchRatio(kernelRate: number): number
   fadeIn(): void
   /** Resolves once the fade-out has reached the speakers. */
   fadeOut(): Promise<void>
@@ -61,8 +70,10 @@ export type BootstrapOptions = {
   /** The rate to open the AudioContext at: the rate the patches' kernels
    *  are compiled for (their manifest's `rate`). The browser resamples the
    *  context's output to the device, so a kernel plays at its own pitch on
-   *  any hardware. Omitted, the context runs at the device's rate and only
-   *  kernels compiled for that rate load. */
+   *  any hardware. Omitted, or ignored by the browser, the context runs at
+   *  the device's rate and a kernel of another rate plays off pitch by the
+   *  ratio. (Named `sampleRate` after the `AudioContextOptions` field it is
+   *  passed to; the kernel manifest's field is `rate`.) */
   sampleRate?: number
   /** The AudioContext latency hint; `playback` unless overridden. */
   latencyHint?: AudioContextLatencyCategory | number
@@ -82,11 +93,9 @@ export async function startHost(opts: BootstrapOptions): Promise<TropicalHost> {
     latencyHint: opts.latencyHint ?? 'playback',
     ...(opts.sampleRate !== undefined ? { sampleRate: opts.sampleRate } : {}),
   })
-  // A browser that ignored the rate would play every kernel off pitch.
-  if (opts.sampleRate !== undefined && ctx.sampleRate !== opts.sampleRate) {
-    await ctx.close()
-    throw new RangeError(`asked for an AudioContext at ${opts.sampleRate} Hz and got ${ctx.sampleRate} Hz`)
-  }
+  // A browser that ignores the rate gives the device's; the host plays on
+  // (off pitch by the ratio, which `pitchRatio` reports) rather than not at
+  // all.
   if (ctx.state === 'suspended') await ctx.resume()
 
   await ctx.audioWorklet.addModule(opts.workletUrl)
@@ -146,11 +155,11 @@ export async function startHost(opts: BootstrapOptions): Promise<TropicalHost> {
     node,
     worker,
     rate: ctx.sampleRate,
+    requestedRate: opts.sampleRate,
+    pitchRatio: (kernelRate) => ctx.sampleRate / kernelRate,
     loadPatch(wasm, manifest, audio) {
-      // A kernel frame is a context frame: another rate plays off pitch.
-      if (manifest.rate !== ctx.sampleRate)
-        throw new RangeError(
-          `the kernel is compiled for ${manifest.rate} Hz and the AudioContext runs at ${ctx.sampleRate} Hz; open the host at the kernel's rate (startHost's sampleRate)`)
+      // A kernel of another rate plays at `pitchRatio` of its pitch; the
+      // page says so.
       const channels = kernelOutputChannelCount(manifest)
       if (audio === undefined && channels > 1)
         throw new RangeError(

@@ -144,11 +144,14 @@ that jump instead, so the phase is continuous. The shipped spline patches
 anchor their frequency knobs (`pitch`, the pulse `rate`, the `lfo` rate):
 each is wired bare into a `ClockPhasor.freq` on τ with its `offset`
 unwired, which is the precondition the compiler checks. A move of one is
-continuous at any τ: the sample at the splice is the one the patch would
-have played there, and the largest step around the splice is no larger
-than the patch's own steady-state largest step (`render_ahead.test.ts`
-measures both, mid-playout and ten hours in, against the same patches
-with the knobs raw). A control point, `width`, `depth` or `level` is raw
+continuous at any τ: the sample at the splice is bit for bit the one the
+patch would have played there unmoved (the phase is continuous; the new
+frequency starts at the next sample). `render_ahead.test.ts` gates that,
+mid-playout and ten hours in, and also measures the largest step within 256
+frames of the splice against the largest step the patch takes outside that
+window (before it at the old value, after it at the new one): anchored it
+is at most 1× (0.72–0.99× over sixteen writes); the same patches with the
+knobs raw reach 2.5–28× at some value of each knob. A control point, `width`, `depth` or `level` is raw
 and steps the output only by its own change at the current phase. Their
 displays follow the anchored clocks by reading the `#phase` companion
 ("The curve display", below). `build_patches.ts` fails the build on a knob that names no
@@ -201,10 +204,14 @@ opens its AudioContext at that rate (`startHost`'s `sampleRate`; the page
 passes the patch index's `rate`, which `build_patches.ts` copies from the
 kernel manifest), and the browser resamples the context's output to the
 device. Pitch and tempo are then the kernel's on any hardware: 220 Hz is
-220 Hz on a 48 kHz device. `startHost` refuses a browser that does not open
-the context at the rate asked for; `loadPatch` and `RenderAhead.adopt`
-refuse a kernel compiled for another rate rather than play it off pitch;
-the page reopens the context when the next patch's rate differs. The other
+220 Hz on a 48 kHz device. A browser that ignores the rate asked for gives a
+context at the device's rate; the host plays anyway, at `rate / kernel
+rate` of the kernel's pitch and tempo (`pitchRatio`), and the page says so
+in its status line (the factor and the cents), rather than not play at
+all. Nothing else depends on the two rates matching: knob writes and the
+display work in kernel frames, which are context frames either way. The
+page reopens the context when the next patch's rate differs from the one it
+asked for (a Stop meanwhile wins: a stale Play gives up). The other
 way, compiling each patch at the context's rate (`--rate`), would need an
 artifact per device rate (44.1, 48, 88.2, 96 kHz and more) and a refusal for
 any rate not built; a resampler in the player would cost the kernel's
@@ -252,7 +259,7 @@ the playhead: the last report advanced by the time since.
 
 | Message | Path | Effect |
 |---------|------|--------|
-| `{type:'load', wasm, manifest, audio}` | host → renderer | instantiate; splice in after the current patch fades out; play only the `audio` channels (a multichannel kernel without them is refused, and so is a kernel compiled for a rate other than the context's) |
+| `{type:'load', wasm, manifest, audio}` | host → renderer | instantiate; splice in after the current patch fades out; play only the `audio` channels (a multichannel kernel without them is refused; a kernel compiled for another rate than the context's plays off pitch by the ratio) |
 | `{type:'param', name, value}` | host → renderer | write at the next splice |
 | `{type:'fadeIn'}` / `{type:'fadeOut'}` | host → renderer | envelope from the next splice |
 | `{type:'display', displays, points, generation}` | host → renderer | draw one cycle of each listed channel; `[]` stops |
@@ -282,9 +289,12 @@ build on a display whose channel or param the kernel does not have.
   or a raw `freqParam` the offset `off` is 0. For an `anchor` `freqParam`
   it is the param's `#phase` companion, `trunc(φ·2³²)`, read from the
   kernel's own cell (`displayClock`): every anchored write moves it, and the
-  compiler guarantees that the param feeds only `ClockPhasor.freq` inputs
-  on τ whose offset is that companion (host-param-dispatch.md, "Patch-bay
-  params"). So after an anchored re-pitch the curve still starts at the
+  compiler guarantees that the param is read only bare, by inputs that
+  declare an `anchor` (the stdlib's `ClockPhasor.freq`) whose clock is τ and
+  whose phase input is that companion (host-param-dispatch.md, "Patch-bay
+  params"). An exported type can declare an `anchor` too, when its inner
+  phasor's phase and clock are exposed; the display assumes the declared
+  phase law, which is `ClockPhasor`'s. So after an anchored re-pitch the curve still starts at the
   clock's phase 0 and draws the same shape. This is the host's copy of the
   law, so a clock on another law is drawn rotated or stretched:
   `build_patches.ts` refuses a `freqParam` whose discipline is neither raw
@@ -343,7 +353,8 @@ build on a display whose channel or param the kernel does not have.
   browser's resampler: its quality, latency and CPU are the browser's, and
   not measured here. Before, the context ran at the device's rate and a
   44.1 kHz kernel played 8.8% sharp and fast on 48 kHz hardware
-  (`host_rate.test.ts` measures both).
+  (`host_rate.test.ts` measures both). A browser that ignores
+  `AudioContextOptions.sampleRate` still plays it that way, with a notice.
 - Taps outside the player. The spline patches are 3-channel programs (audio
   plus two taps) and `spectral-filter-fm` is 2-channel (audio plus a tap).
   Only the player knows which channels are sound, from `audio`. The native
@@ -396,11 +407,12 @@ compare the kernel's output against the JIT (`WasmKernel.render` vs
   shipped patch's per-chunk render and per-curve cost. The spline patches'
   frequency knobs (`pitch`, `rate`, `lfo`), each moved to four values
   mid-playout (τ ≈ 10 s) and written in place ten hours in: anchored, the
-  sample at the splice is the unmoved one and the largest step around the
-  splice is at most the patch's own steady-state largest step; the same
-  patches with the knobs raw (compiled from the source with the disciplines
-  removed) exceed it at some value of each knob (a raw jump's size depends
-  on where the phase lands).
+  sample at the splice is bit for bit the unmoved one (the primary gate),
+  and the largest step within 256 frames of the splice is at most the
+  largest step outside that window; the same patches with the knobs raw
+  (compiled from the source with the disciplines removed) exceed 1.5× at
+  some value of each knob (a raw jump's size depends on where the phase
+  lands).
 - `render_at.test.ts` — `renderAt` on a two-channel kernel: one period of
   two spline oscillators (Catmull-Rom, K = 12; B-spline, K = 5) at 1000
   fractional-frame τ values equals the f64 reference spline at each τ's
@@ -415,11 +427,13 @@ compare the kernel's output against the JIT (`WasmKernel.render` vs
   draws the shape it drew before, which the offset-0 reading does not;
   redraws within a cycle are identical and a later cycle the same shape.
 - `host_rate.test.ts` — the rate: `startHost` on a stand-in 48 kHz
-  `AudioContext` opens the context at the kernels' 44.1 kHz (and refuses a
-  browser that does not, and a kernel of another rate); in virtual time
-  `spline-voice` plays 220 Hz and a 2 Hz pulse at its own rate, and played
-  8.8% sharp at a 48 kHz context before; a `--rate 48000` kernel plays
-  220 Hz at 48 kHz; every index entry carries its kernel's rate.
+  `AudioContext` opens the context at the kernels' 44.1 kHz; a browser that
+  ignores the rate still plays, at 48 kHz, and `pitchRatio` reports
+  48000/44100. Through render-ahead in virtual time `spline-voice` plays
+  220 Hz and a 2 Hz pulse at its own rate, and 8.8% sharp and fast at a
+  48 kHz context (before this change, and the fallback now); a `--rate
+  48000` kernel plays 220 Hz at 48 kHz; every index entry carries its
+  kernel's rate.
 - `runtime_params.test.ts` — `ParamWriter`: an anchored re-pitch ten hours in
   is continuous and plays the new pitch (a raw one jumps); companions and
   unimplemented disciplines are refused.
