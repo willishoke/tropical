@@ -110,10 +110,16 @@ function model(knobs: Knobs, rate: number, tau: bigint, held?: bigint): number[]
   return [wave * (env * knobs.level!), wave, lfo, env]
 }
 
-/** The kernel's current knob values, by name (without `param:`). */
+/** The kernel's current knob values, by name (without `param:`). A glided
+ *  knob (the control points and `level`) has no input of its own: its value
+ *  is its target companion `#v1`, which its ramp equals at rest. */
 function knobsOf(k: WasmKernel, m: KernelManifest): Knobs {
   const out: Knobs = {}
-  m.inputs.forEach((p, i) => { if (i > 0) out[p.name.replace(/^param:/, '')] = k.getParam(i - 1) })
+  m.inputs.forEach((p, i) => {
+    if (i === 0) return
+    const base = p.discipline?.discipline === 'glide' ? p.discipline.base : undefined
+    out[base ?? p.name.replace(/^param:/, '')] = k.getParam(i - 1)
+  })
   return out
 }
 

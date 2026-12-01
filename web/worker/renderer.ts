@@ -15,12 +15,14 @@
  *   - { type: 'fadeIn' } / { type: 'fadeOut' }
  *   - { type: 'display', displays, points, generation } — draw one cycle of
  *     each listed channel (`curve.ts`); `[]` stops. The renderer answers
- *     { type: 'curve', generation, index, cycle, tau0, freq, data } per
+ *     { type: 'curve', generation, index, layer, cycle, tau0, freq, data } per
  *     display, at most
  *     ~30 rounds a second: each point is the kernel itself at a chosen τ
  *     (`WasmKernel.renderAt`) under the newest spliced knob values, over the
  *     clock cycle that contains the playhead estimate, from its phase 0 (an
- *     anchored clock's phase 0 includes its `#phase` offset).
+ *     anchored clock's phase 0 includes its `#phase` offset), glided
+ *     params at their targets; a display with a `base` also gets its
+ *     reference curve, as layer `base`.
  *
  * Chunks are transferred, not copied, and nothing is shared, so the player
  * still needs no SharedArrayBuffer and no COOP/COEP.
@@ -77,12 +79,16 @@ function maybeCurves(): void {
   lastCurveAt = performance.now()
   curveDirty = false
   displays.forEach((d, index) => {
-    const c = displayCurve(src.kernel, manifest, src.frame, d, points)
-    if (!c) return
-    const msg: Curve = {
-      type: 'curve', generation, index, cycle: Number(c.cycle), tau0: c.taus[0]!.toString(), freq: c.freq, data: c.data,
+    const layers: Array<['curve' | 'base', Record<string, number> | undefined]> =
+      d.base ? [['curve', undefined], ['base', d.base]] : [['curve', undefined]]
+    for (const [layer, overrides] of layers) {
+      const c = displayCurve(src.kernel, manifest, src.frame, d, points, overrides)
+      if (!c) return
+      const msg: Curve = {
+        type: 'curve', generation, index, layer, cycle: Number(c.cycle), tau0: c.taus[0]!.toString(), freq: c.freq, data: c.data,
+      }
+      self.postMessage(msg, [c.data.buffer])
     }
-    self.postMessage(msg, [c.data.buffer])
   })
 }
 
