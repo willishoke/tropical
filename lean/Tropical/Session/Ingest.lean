@@ -227,6 +227,16 @@ private def paramFormatOf (context name : String) (d : JsonV) :
     `glide` means one thing across the two front doors unless stated. -/
 def defaultGlideDurSec : Lean.JsonNumber := ⟨5, 3⟩
 
+/-- A decimal with its trailing zeros dropped (`0.030` → `0.03`, `30.0` →
+    `30`), so two spellings of one ramp length are one discipline. -/
+def normalizeDecimal (n : Lean.JsonNumber) : Lean.JsonNumber := Id.run do
+  let mut m := n.mantissa
+  let mut e := n.exponent
+  while e > 0 && m % 10 == 0 do
+    m := m / 10
+    e := e - 1
+  return ⟨m, e⟩
+
 /-- A `paramDecl`'s declared write discipline: `discipline`, absent or
     `"raw"` (written as is), `"anchor"` (a phasor frequency retuned without
     a phase jump) or `"glide"` (each write ramps from the current value to
@@ -248,7 +258,7 @@ private def paramDisciplineOf (context name : String) (d : JsonV) :
       match dur? with
       | none => pure (some (ParamWrite.glide defaultGlideDurSec))
       | some (.num n) =>
-        if n.mantissa > 0 then pure (some (ParamWrite.glide n))
+        if n.mantissa > 0 then pure (some (ParamWrite.glide (normalizeDecimal n)))
         else internalError s!"{what}: glide_dur_sec must be a positive number of seconds, got {n}"
       | some _ => internalError s!"{what}: glide_dur_sec must be a positive number of seconds"
     | some (.str s) =>
