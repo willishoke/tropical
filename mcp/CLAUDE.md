@@ -111,7 +111,13 @@ tools read and mutate:
   refuses any other read, so a pitch that must also drive something else
   needs a second, raw param. One that nothing reads is raw until wired. The
   compile adds its `#phase` companion (`design/host-param-dispatch.md`,
-  "Patch-bay params").
+  "Patch-bay params"). A param declared `"discipline": "glide"` (with
+  `glide_dur_sec`, default 0.005 s) ramps to each `set_param` over that
+  time: the compile replaces it with its `#v0`/`#v1`/`#t0`/`#t0#u*`
+  companions and every read of it with the closed-form ramp, so it may be
+  read bare or through any expression; it is refused into a phasor frequency
+  (an input that declares an `anchor`), through an array-literal wire, or on
+  an integer param. `set_param` refuses its companions by name.
   The trade-off: a raw pitch jumps at every retune but never at a hot-swap;
   an anchored one is continuous at a retune, but its companion reseeds to 0
   on the next structural edit, so that edit jumps. In a session with frequent

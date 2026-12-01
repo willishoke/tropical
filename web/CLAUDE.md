@@ -39,7 +39,7 @@ web/
     manifest.ts          KernelManifest — the consumption contract
     layout.ts            computeLayout: KernelManifest → linear-memory regions
     kernel.ts            WasmKernel: instantiate + render/renderInto(f64) + renderAt(τ words) + seek + process(f32+fade) + setParam/getParam
-    params.ts            ParamWriter: live param writes under raw/anchor disciplines
+    params.ts            ParamWriter: live param writes under raw/anchor/glide disciplines
     index.ts             public surface
   patches/             Source demo patches (tropical_program_2 JSON or PatchGraph) + manifest.json
   build_patches.ts     Per patch: diffcli compile-wasm → <slug>.wasm, diffcli compile-kernel
@@ -127,14 +127,20 @@ it at the next splice (see below) through `ParamWriter`
 (`design/host-param-dispatch.md`): `raw` writes the value; `anchor` and
 `anchor_clock` bump the `#phase` companion by the phase jump `Δinc·C` so a
 re-pitch is continuous at any τ (`C` is the frame clock for `anchor`, the
-master clock for `anchor_clock`, which playground knobs declare). Companions,
-`glide` and `velocity` are refused by name at the write; an unknown
-discipline or a bad `clock` is refused when the writer is built. A glide's discipline
-sits on a base name with no port, so the kernel type cannot carry it; a
-playable knob is therefore a `knob` node (raw, or anchor when it feeds a
-freq inlet), or in a `tropical_program_2` patch a `paramDecl`: raw, or
-`"discipline": "anchor"` when it is wired bare into a `ClockPhasor.freq`
-whose `clk` is τ (host-param-dispatch.md, "Patch-bay params"). A raw write
+master clock for `anchor_clock`, which playground knobs declare); `glide`
+re-anchors a closed-form smoothstep ramp of τ at the write frame, so the
+value moves from wherever it is (mid-ramp included) to the target over
+`glide_dur_sec`. A glided param has no input of its own; its discipline
+rides on its target companion `param:<name>#v1` and names the param as
+`base` (`controlPort` finds it, and its `default` seeds the slider).
+Companions and `velocity` are refused by name at the write; an unknown
+discipline, a bad `clock` or a malformed glide is refused when the writer
+is built. A playable knob is a `knob` node (raw, or anchor when it feeds a
+freq inlet), a playground knob a vocabulary glides, or in a
+`tropical_program_2` patch a `paramDecl`: raw, `"discipline": "anchor"`
+when it is wired bare into a `ClockPhasor.freq` whose `clk` is τ, or
+`"discipline": "glide"` (with `glide_dur_sec`) on anything but a frequency
+(host-param-dispatch.md, "Patch-bay params"). A raw write
 to a frequency is discontinuous: a clock's phase is `inc·τ`, so the write
 re-evaluates the whole past under the new frequency and moves the phase by
 `Δinc·τ`. At τ a minute in, one slider step of `spline-voice`'s 2 Hz pulse
@@ -151,8 +157,20 @@ mid-playout and ten hours in, and also measures the largest step within 256
 frames of the splice against the largest step the patch takes outside that
 window (before it at the old value, after it at the new one): anchored it
 is at most 1× (0.72–0.99× over sixteen writes); the same patches with the
-knobs raw reach 2.5–28× at some value of each knob. A control point, `width`, `depth` or `level` is raw
-and steps the output only by its own change at the current phase. Their
+knobs raw reach 2.5–28× at some value of each knob. Their control points,
+`width`, `depth` and `level` glide over 30 ms: a slider sends about 60
+writes a second, one every ~17 ms, so a ramp of two event intervals is
+still moving when the next write re-anchors it and a drag becomes one
+continuous sweep, where a ramp shorter than the interval (the playground's
+5 ms) leaves a softened 60 Hz staircase. 30 ms keeps the knob immediate
+(half the move lands within 15 ms, on top of the splice margin), and a
+1323-sample smoothstep keeps a move's transient down in the tens of Hz,
+far under the pitch. A raw write steps the output by the change at the
+current phase: a 60-per-second burst of random control-point writes on
+`spline-voice` steps 5.3× the patch's own largest step raw, and 0.64×
+glided (`render_ahead.test.ts`). A glide costs the kernel its τ-invariance
+for that param (the spline's control points are re-read per sample), about
+2× the raw kernel's render cost: still about 0.2% of real time. Their
 displays follow the anchored clocks by reading the `#phase` companion
 ("The curve display", below). `build_patches.ts` fails the build on a knob that names no
 param or a discipline the player cannot write. Writes are messages, so the
@@ -443,7 +461,9 @@ compare the kernel's output against the JIT (`WasmKernel.render` vs
   largest step outside that window; the same patches with the knobs raw
   (compiled from the source with the disciplines removed) exceed 1.5× at
   some value of each knob (a raw jump's size depends on where the phase
-  lands).
+  lands); and a 60-per-second
+  burst of control-point writes on `spline-voice`, glided against the same
+  patch compiled raw, against the patch's own largest step.
 - `spline_mod.test.ts` — the shipped `spline-mod`: wasm ≡ JIT on all four
   channels at τ = 0 and ten hours in; every route (LFO → four control
   points, envelope → `PhaseClip` width, B-spline → integer phase) equals an
@@ -477,7 +497,16 @@ compare the kernel's output against the JIT (`WasmKernel.render` vs
   kernel's rate.
 - `runtime_params.test.ts` — `ParamWriter`: an anchored re-pitch ten hours in
   is continuous and plays the new pitch (a raw one jumps); companions and
-  unimplemented disciplines are refused.
+  unimplemented disciplines are refused. A glided control point ~265 days in
+  plays the same sample at its write frame, ramps with no step beyond the
+  wave's own, and is the raw kernel at the ramp's end from `dur` on; a
+  write that interrupts a ramp departs from the ramp's value at its frame
+  (the companions pinned to the closed form); malformed glides are refused
+  by the writer, and invalid patch-bay placements by the compile.
+- `param_dispatch_conformance.test.ts` (also) — a glide on `spline-voice`
+  and a write interrupting it, through the engine's C++ dispatch and through
+  `ParamWriter` on the wasm kernel: identical companions bit for bit, and
+  the JIT's observation render equals the wasm render mid-ramp.
 - `runtime_typed_ports.test.ts` — the manifest reader and `ParamWriter` on
   `i32`/`i64` params and an `i32` output, and the refusals of what the
   reader cannot bind.

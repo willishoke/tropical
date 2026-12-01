@@ -96,8 +96,27 @@ re-anchors the ramp so it departs from the CURRENT value (no jump):
 3. write `v0 := curr`, `v1 := target`, `t0 := now`, and the four exact
    16-bit limbs of `now`.
 
+`curr` is the kernel's value at `now` only if the host evaluates `f` op for
+op as the kernel does: `elapsed = float(now − t0_exact)` (an i64 subtraction,
+then one rounding), `s = clamp(elapsed / dur, 0, 1)` with
+`dur = glide_dur_sec · SR`, and `v0 + (v1 − v0) · ((s · s) · (3 − 2 · s))`,
+each product and sum rounded on its own. The kernel never fuses a multiply
+into an add; a host compiled with contraction on (clang's default) must turn
+it off for this expression (`FlatRuntime.cpp`, `glide_value`), or its `curr`
+can sit an ulp off the ramp and the write steps by that ulp. Then the kernel
+at `now` plays, bit for bit, what it played before the write, mid-ramp or
+not. The ramp ends at `v0 + (v1 − v0)`, which is `target` to within an ulp.
+
 The base slot `param:<name>` is not written (glided knobs have no base slot;
 the companions are the value).
+
+The kernel type (`tropical_kernel_1`, `design/typed-kernel.md`) carries a
+glide on its target companion's input, `param:<name>#v1`, as
+`{ "discipline": "glide", "glide_dur_sec": d, "companions": [...],
+"base": "<name>" }`: a glided param has no input of its own, and `base`
+names the param a host writes. A host that reads only the kernel type finds
+every glide there; one that ignores disciplines and writes that input raw
+jumps to the value, as an undisciplined write does.
 
 ## `anchor`, `anchor_clock` — phase-anchored frequency
 
@@ -136,8 +155,9 @@ The C++ parser also records the clock's velocity and origin slots on the
 `anchor_clock` entry, so a native write looks nothing up and has no failure
 path of its own.
 
-The web writer knows `glide` and `velocity` but does not write them: a write
-to such a param is refused by name. The playground declares `anchor_clock`
+The web writer applies `glide` from the kernel type (above), and knows
+`velocity` but does not write it: a write to such a param is refused by
+name. The playground declares `anchor_clock`
 on every anchored knob, and its compile report (`load_patch_graph`) names
 each param's discipline from the same table; plain `anchor` keeps its
 sample-clock meaning. `get_vocabulary` names the authored port class
@@ -215,7 +235,7 @@ refuses, naming the wire:
   phasor's pitch param is written raw (no declaration). `anchor_clock`, the
   master-clock form, needs a velocity param with an origin companion, which
   patch-bay programs do not declare; it is not declarable on a `paramDecl`
-  today, nor are `glide` and `velocity`;
+  today, nor is `velocity` (`glide` is, below);
 - a consumer whose phase input is wired (other than to its declared
   default), or claimed by another anchored param: the companion takes it;
 - any read of the companion's name (`pitch#phase`), declared or not;
@@ -247,6 +267,58 @@ own node kinds, and its generators read the master clock (`anchor_clock`).
 `export_program` carries `anchor?` onto an exported input when the inner
 phasor's phase and clock inputs are exposed too (under their exposed names);
 otherwise the exported frequency input declares no anchor.
+
+### Glided patch-bay params
+
+A `paramDecl` opts in to `glide` with a ramp length in seconds:
+
+```json
+{ "op": "paramDecl", "name": "c3", "value": 0.9, "discipline": "glide", "glide_dur_sec": 0.03 }
+```
+
+`glide_dur_sec` is optional (default 0.005 s, the playground's glide window)
+and must be a positive number; it is refused on any other discipline. `save`
+writes both fields back. The compile (`Session.glideParams`) replaces the
+param's slot with the seven companions `c3#v0`, `c3#v1`, `c3#t0` and
+`c3#t0#u0…u3` (`v0` and `v1` seeded with the param's value, the rest 0),
+replaces every read of `c3` in every wire with the closed form above as a
+wire expression over them and the sample index (`Session.glideWire`, term
+for term the playground's `glideExprAt`, the declared length as the
+literal), and lists
+`{ name: "c3", discipline: "glide", glide_dur_sec: 0.03, companions: [...] }`
+in the plan. At rest the ramp is the value, so a glided patch plays its raw
+form bit for bit until a write. The C++ host and the web `ParamWriter` then
+glide it from the same table.
+
+A glide is a property of the param's value, not of its readers, so it may be
+read bare or through any expression, into any input, by any number of
+instances. The compile refuses, naming the wire:
+
+- an integer param (its companions are floats and a start sample);
+- a read through a lifted wire (an array literal in the wire becomes a
+  `__wire_N` program, whose body the ramp cannot be put into);
+- a read, bare or in an expression, into an input that declares a phase
+  `anchor` (a phasor frequency): the phase is `inc·τ`, so ramping the
+  increment re-evaluates the whole past under each value on the way and
+  sweeps the phase by `Δinc·τ`. Declare such a param `anchor` instead. As
+  for `anchor`, the check sees one hop: a glided value reaching a frequency
+  through another instance, or an input that integrates a frequency without
+  declaring an anchor (`FixedSinOsc.freq`), is not seen;
+- any read of a companion's name, or a declared param with one;
+- the same param declared twice with different disciplines (two ramp
+  lengths are different disciplines).
+
+A glided param that nothing reads gets no companions and no table entry: it
+stays a raw slot until wired. The companions are not session params:
+`list_params` and `save` do not show them, and `set_param` refuses them by
+name. A hot-swap reseeds them from the param's current value, so a ramp in
+progress at a structural edit lands on its target there.
+
+On the web player a write lands at a render-ahead splice (`web/CLAUDE.md`,
+"Render-ahead"), which is an in-place write at the splice frame, so the
+re-anchoring is exact there however many writes arrive: each one starts
+from the ramp the previous one left at that frame. Frames before a write's
+frame are never rendered under it.
 
 ## `velocity` — master-clock re-base
 
