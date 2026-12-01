@@ -314,7 +314,20 @@ describe('ParamWriter: glide', () => {
     const writer = new ParamWriter(manifest)
     const names = kernelParams(manifest).map((p) => p.name)
     const get = (name: string) => k.getParam(names.indexOf(name))
-    const n1 = 7_777_777, gap = 400, n2 = n1 + gap
+    // n2, the interrupting write's frame, is where c3 weighs most in its
+    // cycle (a Catmull-Rom point is read by four of the eight segments; at a
+    // frame where it has no weight the output could not show a wrong v0)
+    const raw = await load(glidePatch({ discipline: 'raw' }))
+    const c3 = kernelParams(raw.manifest).findIndex((p) => p.name === 'param:c3')
+    const base = 7_777_777, cycle = Math.ceil(44100 / 55)
+    const r0 = window(raw.k, base, cycle)
+    raw.k.setParam(c3, 1.2)
+    const r1 = window(raw.k, base, cycle)
+    let best = 0
+    for (let i = 0; i < cycle; i++) if (Math.abs(r1[i]! - r0[i]!) > Math.abs(r1[best]! - r0[best]!)) best = i
+    // the output moves by at least 0.3 per unit of c3 at n2
+    expect(Math.abs(r1[best]! - r0[best]!)).toBeGreaterThan(0.3)
+    const gap = 400, n2 = base + best, n1 = n2 - gap
     const span = gap + dur + 1024
     const rest = window(k, n1, span)
     writer.write(k, 'param:c3', -0.9, n1)
@@ -342,6 +355,77 @@ describe('ParamWriter: glide', () => {
     expect(maxAbsStep(played)).toBeLessThanOrEqual(bound)
   })
 
+  // The output here is the glided value itself (`VCA{audio: 1, cv: c3}`), so
+  // the sample at a write's frame is the kernel's ramp there, with no
+  // waveform to hide a wrong `v0` behind a zero weight. Writes land mid-ramp
+  // or on the same frame as the last, ~265 days in, at three ramp lengths;
+  // the sample at `now` must be the same before and after each.
+  test('the sample at each write\'s frame is unchanged by the write: mid-ramp, same-frame, τ ≈ 2⁴⁰, three lengths', async () => {
+    const valuePatch = (sec: number) => ({
+      schema: 'tropical_program_2', name: 'glide_value',
+      body: { op: 'block', decls: [
+        { op: 'paramDecl', name: 'c3', value: 0.2, discipline: 'glide', glide_dur_sec: sec },
+        { op: 'instanceDecl', name: 'vca', program: 'VCA', inputs: { audio: 1, cv: { op: 'param', name: 'c3' } } },
+      ], assigns: [{ op: 'outputAssign', name: 'dac.out', expr: { op: 'ref', instance: 'vca', output: 'out' } }] },
+    })
+    let seed = 12345
+    const rand = () => (seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31
+    let checked = 0, midRamp = 0, sameFrame = 0
+    for (const sec of [0.005, 0.03, 0.25]) {
+      const { k, manifest } = await load(valuePatch(sec))
+      const writer = new ParamWriter(manifest)
+      const names = kernelParams(manifest).map((p) => p.name)
+      const len = sec * 44100
+      const at = (frame: number) => { k.seek(frame); return k.render(1)[0]! }
+      expect(at(2 ** 40)).toBe(0.2) // at rest the output is the value
+      let now = 2 ** 40 + Math.floor(rand() * 65536), last = -Infinity
+      for (let i = 0; i < 200; i++) {
+        // a quarter of the writes share the previous write's frame; the rest
+        // land anywhere up to 1.2 ramp lengths after it
+        if (i > 0 && rand() < 0.25) sameFrame++
+        else now += 1 + Math.floor(rand() * 1.2 * len)
+        if (now - last < len) midRamp++
+        const before = at(now)
+        const value = 4 * rand() - 2
+        writer.write(k, 'param:c3', value, now)
+        const after = at(now)
+        if (!Object.is(after, before))
+          throw new Error(`glide ${sec} s, write ${i} at ${now}: the sample at its frame moved from ${before} to ${after}`)
+        // and the ramp the kernel now plays ends at the value
+        expect(k.getParam(names.indexOf('param:c3#v1'))).toBe(value)
+        expect(Math.abs(at(now + Math.ceil(len)) - value)).toBeLessThanOrEqual(4 * 2 ** -52)
+        checked++
+        last = now
+      }
+    }
+    console.log(`  ${checked} writes, ${midRamp} mid-ramp, ${sameFrame} on the previous write's frame: every sample at a write's frame unchanged`)
+    expect(midRamp).toBeGreaterThan(300)
+    expect(sameFrame).toBeGreaterThan(100)
+  })
+
+  test('a glided param where an integer is expected is refused as its raw read is', () => {
+    const intPatch = (glide: boolean) => ({
+      schema: 'tropical_program_2', name: 'glide_int',
+      body: { op: 'block', decls: [
+        { op: 'paramDecl', name: 'ph', value: 3, ...(glide ? { discipline: 'glide' } : {}) },
+        { op: 'instanceDecl', name: 'w', program: 'PeriodicCatmullRom8', inputs: {
+          phase: { op: 'add', args: [{ op: 'param', name: 'ph' }, 1] },
+          c0: 0, c1: 0.5, c2: 0.6, c3: 0.2, c4: -0.1, c5: -0.5, c6: -0.4, c7: -0.2 } },
+      ], assigns: [{ op: 'outputAssign', name: 'dac.out', expr: { op: 'ref', instance: 'w', output: 'out' } }] },
+    })
+    const err = (patch: unknown) => {
+      const path = join(dir, `${Math.random().toString(36).slice(2)}.json`)
+      writeFileSync(path, JSON.stringify(patch))
+      const r = spawnSync([diffcli, 'compile-kernel', path], { cwd: repoRoot })
+      expect(r.exitCode).not.toBe(0)
+      return r.stderr.toString() + r.stdout.toString().slice(0, 2000)
+    }
+    const glided = err(intPatch(true))
+    expect(glided).toContain("input 'phase' of instance 'w' is int but its value is float")
+    expect(glided).not.toContain('literal')
+    expect(err(intPatch(false))).toContain("input 'phase' of instance 'w' is int but its value is float")
+  })
+
   test('the writer refuses a glide it cannot apply, when it is built', async () => {
     const { k, manifest } = await load(glidePatch())
     const edit = (f: (d: Record<string, unknown>, m: KernelManifest) => void) => {
@@ -365,9 +449,9 @@ describe('ParamWriter: glide', () => {
   })
 
   test('a patch-bay glide is refused where it cannot be the param ramping', () => {
-    const compile = (patch: unknown) => {
+    const compile = (patch: unknown, spell: (text: string) => string = (t) => t) => {
       const path = join(dir, `${Math.random().toString(36).slice(2)}.json`)
-      writeFileSync(path, JSON.stringify(patch))
+      writeFileSync(path, spell(JSON.stringify(patch)))
       const r = spawnSync([diffcli, 'compile-kernel', path], { cwd: repoRoot })
       return { ok: r.exitCode === 0, err: r.stderr.toString() + r.stdout.toString().slice(0, 2000) }
     }
@@ -403,6 +487,14 @@ describe('ParamWriter: glide', () => {
     expect(compile(withDecls((d) => {
       d[4].inputs.c7 = { op: 'index', args: [[{ op: 'param', name: 'c3' }, 0.5], 0] }
     })).err).toContain('reads it through a wire with an array literal')
+    // two spellings of one ramp length are one discipline (JSON.stringify
+    // writes 0.03; the second declaration is respelled in the text)
+    expect(compile(withDecls((d) => {
+      d.splice(3, 0, { op: 'paramDecl', name: 'c3', value: 0.2, discipline: 'glide', glide_dur_sec: 'DUR' })
+    }), (t) => t.replace('"DUR"', '0.030')).ok).toBe(true)
+    expect(compile(withDecls((d) => {
+      d.splice(3, 0, { op: 'paramDecl', name: 'c3', value: 0.2, discipline: 'glide', glide_dur_sec: 'DUR' })
+    }), (t) => t.replace('"DUR"', '3e-2')).ok).toBe(true)
     // two declarations that disagree on the ramp
     expect(compile(withDecls((d) => {
       d.splice(3, 0, { op: 'paramDecl', name: 'c3', value: 0.2, discipline: 'glide', glide_dur_sec: 0.05 })
