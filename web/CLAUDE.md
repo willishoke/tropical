@@ -297,8 +297,16 @@ freq | freqParam, label}`: draw one cycle of output `channel` (usually a
 tap) over a clock of frequency `freq`, fixed or the current value of a
 param. The page sends the list to the renderer (`{type:'display'}`), which
 evaluates each curve with `renderAt` at 512 τ values (`worker/curve.ts`)
-under the newest spliced knob values, and posts the points back
-(`{type:'curve'}`). The page only draws them. `build_patches.ts` fails the
+under the newest spliced param inputs, and posts the points back
+(`{type:'curve'}`). For a raw or anchored knob that is its newest value.
+A glided knob is a ramp of τ that starts at its newest splice, and the
+part of the curve's cycle (the one containing the playhead) before that
+splice, all of it for a cycle shorter than the knob margin, is where the
+ramp clamps to its start: there the curve draws the value the knob had at
+the splice, not its target, and it shows the target only once the
+playhead is past the ramp. During a drag, a short cycle's curve trails the
+knob by the margin. Drawing the target needs the display to evaluate the
+glided params at their ends; not built. The page only draws them. `build_patches.ts` fails the
 build on a display whose channel or param the kernel does not have.
 
 - **Which cycle.** The clock is read by the stdlib phasor law, the one the
@@ -332,9 +340,10 @@ build on a display whose channel or param the kernel does not have.
   same curve bit for bit, and a later cycle differs only by that grid
   offset, so the picture holds still under fixed knobs.
 - **When.** The playhead estimate is the worklet's next frame, from its last
-  report advanced by the time since. The knob values are the newest
-  spliced, so the picture leads what is heard by the knob margin plus the
-  device latency.
+  report advanced by the time since. Raw and anchored knob values are the
+  newest spliced, so the picture leads what is heard by the knob margin plus
+  the device latency; a glided knob draws its value at the newest splice
+  (above).
 - **What a tap shows.** `spline-voice` taps the wave and the envelope, and
   `spline-tremolo` the wave at audio rate and the same wave at LFO rate;
   each curve depends only on its own clock, so one cycle of it is the shape
