@@ -35,8 +35,10 @@ export type KernelPort = {
   /** Seed value a host writes before the first call (params). */
   default?: number
   /** How a host writes this param (`host-param-dispatch.md`): `raw`,
-   *  `anchor` (with its `#phase` companion), … Absent means `raw`. */
-  discipline?: { discipline: string; glide_dur_sec?: number; companions?: string[]; clock?: string }
+   *  `anchor` (with its `#phase` companion), … Absent means `raw`. A glided
+   *  param has no input of its own: its discipline rides on its target
+   *  companion `param:<base>#v1`, naming the param as `base`. */
+  discipline?: { discipline: string; glide_dur_sec?: number; companions?: string[]; clock?: string; base?: string }
   /** Output channel source names (outputs of shape [frames, C]). */
   channels?: string[]
   /** An integer port's fraction bits: word `w` means `w · 2^-frac_bits`. A
@@ -150,6 +152,20 @@ export function kernelParams(manifest: KernelManifest): KernelPort[] {
     }
   }
   return params
+}
+
+/** The input that holds control `name` (a `param:` name) as a host sees it:
+ *  the param input of that name, or, for a glided param (which has no input
+ *  of its own), the target companion whose glide discipline names it as its
+ *  `base`. Its `default` is the control's starting value. `undefined` when
+ *  the kernel has neither. */
+export function controlPort(manifest: KernelManifest, name: string): KernelPort | undefined {
+  const params = manifest.inputs.slice(1)
+  const own = params.find((p) => p.name === name)
+  if (own) return own
+  const base = name.startsWith('param:') ? name.slice('param:'.length) : undefined
+  return base === undefined ? undefined
+    : params.find((p) => p.discipline?.discipline === 'glide' && p.discipline.base === base)
 }
 
 /** The integer format's name and real range, as the compiler spells them:

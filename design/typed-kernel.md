@@ -193,6 +193,28 @@ column crossing achieves.
 stays normative for the arithmetic; nothing in it changes, because the
 disciplines were always host arithmetic on inputs between calls.
 
+A glide is the one discipline whose param has no input of its own: the
+kernel reads its companions (`#v0`, `#v1`, `#t0` and the start's limbs
+`#t0#u0…u3`), never `param:<name>`, and the type has no argument the kernel
+ignores. So the annotation rides on the target companion, the input whose
+raw write is the knob's value, and names the param a host writes as `base`:
+
+```json
+{ "name": "param:c3#v1", "elem": "f64", "shape": [], "role": "param", "default": 0.9,
+  "discipline": { "discipline": "glide", "glide_dur_sec": 0.03, "base": "c3",
+                  "companions": ["c3#v0", "c3#v1", "c3#t0",
+                                 "c3#t0#u0", "c3#t0#u1", "c3#t0#u2", "c3#t0#u3"] } }
+```
+
+`base` appears exactly on a glide, and a glide of `b` appears exactly on
+`param:b#v1` (`Kernel.Discipline.ofWire`, `Kernel.Port.ofWire`, and the web
+`ParamWriter`, which also needs `glide_dur_sec` and the companions as
+inputs). The control's starting value is that input's `default`. That is
+the whole change to the type: one optional field, on one discipline. A host
+that never reads disciplines and writes `param:b#v1` raw gets a jump to the
+value, as any undisciplined write. Before it, a host reading only the kernel
+type could not see a glide at all, and the web player refused glided knobs.
+
 A host reads `schema`, `rate`, `inputs`, `outputs`. `realization` is for the
 loader (which mode to compile). `plan` is for `tropicaltest` and is
 explicitly not a contract.
@@ -743,7 +765,7 @@ semantics reads a format.
 - *Disciplines.* Only `raw` applies to an integer param. `glide`, `anchor`
   and `velocity` read the param's real value and keep f64 companions
   (`host-param-dispatch.md`). Nothing attaches one to a typed port today
-  (a patch-bay param declared `anchor` must be a float, refused at compile
+  (a patch-bay param declared `anchor` or `glide` must be a float, refused at compile
   otherwise, and playground knobs are `float`), and `portError?` refuses one whose base or companion is a typed slot
   rather than dropping it. The C++ dispatcher and the web `ParamWriter`
   refuse it too, over every slot the discipline touches: the base, the
@@ -886,8 +908,8 @@ clock origin (`tau_base`) and a 32-bit phase offset (`#phase`), so
 `Kernel.ofPlan` refuses a binary32 artifact whose plan has any non-raw
 entry in `param_disciplines`, by name. It walks that table directly, as
 `FlatPlan.portError?` does: a glided knob has no port of its own (its ports
-are the `#v0`, `#v1` and `#t0` companions), so a walk over the param ports
-alone would miss it. Both hosts refuse the same pairing once, at load: the
+are the `#v0`, `#v1` and `#t0` companions; its discipline rides on `#v1`),
+so the table, not a port's name, is what names it. Both hosts refuse the same pairing once, at load: the
 native reader from the nested plan's `param_disciplines`, the web reader
 from that table and the ports' own `discipline`. The per-write checks in
 the C++ dispatcher and the web `ParamWriter` stay. A host write rounds to
@@ -901,8 +923,9 @@ playground and `--graph`) at binary32 today. Its discipline table always
 carries the master clock's `velocity` entry (`paramDisciplinesOf`), whose
 companion `master.tau_base` is a sample count, so `--float f32` on such a
 graph is refused whether or not it has a glided or anchored knob.
-Patch-bay programs (`tropical_program_2`) carry no disciplines and compile
-at binary32.
+A patch-bay program (`tropical_program_2`) compiles at binary32 unless one of
+its params is declared `anchor` or `glide` (`host-param-dispatch.md`,
+"Patch-bay params").
 
 **Hosts.** The manifest declares every float port `f32` and records the
 format as `realization.float`, written only when it is `f32`, so an `f64`

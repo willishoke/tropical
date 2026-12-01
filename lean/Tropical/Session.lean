@@ -113,14 +113,22 @@ structure GraphOutput where
 deriving Inhabited, Repr
 
 /-- The write discipline a patch-bay param declares (`paramDecl`'s
-    `discipline`, `design/host-param-dispatch.md`, "Patch-bay params"). -/
+    `discipline`, `design/host-param-dispatch.md`, "Patch-bay params").
+    A `glide` carries its ramp length in seconds (`glide_dur_sec`), as
+    written, so `save` gives back the same number. -/
 inductive ParamWrite where
   | raw
   | anchor
+  | glide (durSec : Lean.JsonNumber)
 deriving BEq, Repr, Inhabited
 
 def ParamWrite.wire : ParamWrite → String
-  | .raw => "raw" | .anchor => "anchor"
+  | .raw => "raw" | .anchor => "anchor" | .glide _ => "glide"
+
+/-- The discipline as a message names it: its wire name, and a glide's ramp. -/
+def ParamWrite.describe : ParamWrite → String
+  | .glide d => s!"glide over {d} s"
+  | w => w.wire
 
 structure SessionSt where
   /-- Program registration order (stdlib, then exported session types). -/
@@ -142,9 +150,9 @@ structure SessionSt where
       (`Kernel.encodeWord`). -/
   paramTypes   : Array (String × Tropical.PortFormat) := #[]
   /-- The write discipline each param declares (`paramDecl`'s `discipline`);
-      a param not listed is `raw`. Only `anchor` is declarable on a patch-bay
-      param; the compile checks it against the ports the param is wired into
-      (`Session.anchorParams`). -/
+      a param not listed is `raw`. `anchor` and `glide` are declarable on a
+      patch-bay param; the compile checks each against the ports the param
+      is wired into (`Session.anchorParams`, `Session.glideParams`). -/
   paramDisciplines : Array (String × ParamWrite) := #[]
   nameCounters : Std.HashMap String Nat := {}
   /-- The typed store: every registered program's post-strata resolved IR,

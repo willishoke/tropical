@@ -128,6 +128,11 @@ def handleSetParam (env : Env) (args : Json) : EngineM Json := do
   if let some (p, _) := st.paramDisciplines.find? (fun (p, _) => Tropical.Session.anchorCompanion p == name) then
     throwBare .invalidValue s!"set_param: '{name}' is the phase companion of the anchored param '{p}'; write '{p}' and the host moves it"
       (param := some "name") (value := some (Json.str name))
+  -- Likewise a glided param's companions: the ramp's ends and start sample.
+  if let some (p, _) := st.paramDisciplines.find? (fun (p, d) =>
+      d matches .glide _ && (Tropical.Session.glideCompanions p).contains name) then
+    throwBare .invalidValue s!"set_param: '{name}' is a glide companion of the glided param '{p}'; write '{p}' and the host moves it"
+      (param := some "name") (value := some (Json.str name))
   let write ← match ← (env.host.setParam name value).toBaseIO with
     | .ok (some w) => pure w
     | .ok none =>
