@@ -43,6 +43,7 @@ def saveDocument (st : SessionSt) : Json := Id.run do
     let disciplineFields : List (String × Json) :=
       match st.paramDiscipline name with
       | .raw => []
+      | .glide dur => [("discipline", Json.str "glide"), ("glide_dur_sec", Json.num dur)]
       | d => [("discipline", Json.str d.wire)]
     decls := decls.push <| Json.mkObj <|
       [("op", Json.str "paramDecl"), ("name", Json.str name)] ++ typeFields ++

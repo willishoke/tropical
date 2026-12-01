@@ -435,6 +435,116 @@ def anchorParams (st : SessionSt) : Except String AnchorLowering := do
       { name := p, discipline := "anchor", companions := #[companion] }
   return { wires, params, disciplines }
 
+-- ── Glided params (design/host-param-dispatch.md, "Patch-bay params") ───────
+
+/-- The companion slots of a glided param, in the order the plan lists them
+    (the playground's, `Playground/Report.lean`): the ramp's start and target
+    values, its scalar start sample, and that start's four exact 16-bit
+    limbs. The kernel reads all but the scalar `#t0`, which the host keeps
+    for introspection and old plans. -/
+def glideCompanions (name : String) : Array String :=
+  #[s!"{name}#v0", s!"{name}#v1", s!"{name}#t0",
+    s!"{name}#t0#u0", s!"{name}#t0#u1", s!"{name}#t0#u2", s!"{name}#t0#u3"]
+
+/-- The glide of param `name` as a session wire expression, a closed form in
+    τ: `v0 + (v1 − v0)·s²(3 − 2s)` with `s = clamp((n − t0)/(dur·SR), 0, 1)`,
+    `n` the sample index and `t0` reassembled as an i64 from its four limbs,
+    so the start is subtracted on the integer rail before the bounded delta
+    becomes a float. It is the playground's `glideExprAt` term for term
+    (`Playground/Vocabulary.lean`), the ramp length included as written, so
+    the host's re-anchoring (`FlatRuntime::dispatch_param_sync`, the web
+    `ParamWriter`) evaluates the same value at the write frame. Each limb
+    read is pinned to the sample stage (`+ toFloat(n − n)`), as there: a
+    Metal stage split would otherwise carry the assembled i64 through an f32
+    coefficient column. -/
+def glideWire (name : String) (durSec : Lean.JsonNumber) : WireExpr :=
+  let num (m : Int) (e : Nat := 0) : WireExpr := .num ⟨m, e⟩
+  let p (suffix : String) : WireExpr := .param s!"{name}{suffix}"
+  let sampleZero := WireExpr.unary .toFloat (.binary .sub .sampleIndex .sampleIndex)
+  let limb (i : Nat) : WireExpr := .unary .toInt (.binary .add (p s!"#t0#u{i}") sampleZero)
+  let t0 := WireExpr.binary .bitOr
+    (.binary .bitOr (limb 0) (.binary .lshift (limb 1) (num 16)))
+    (.binary .bitOr (.binary .lshift (limb 2) (num 32)) (.binary .lshift (limb 3) (num 48)))
+  let elapsed := WireExpr.unary .toFloat (.binary .sub .sampleIndex t0)
+  let duration := WireExpr.binary .mul (.num durSec) .sampleRate
+  let s := WireExpr.clamp (.binary .div elapsed duration) (num 0) (num 1)
+  let smooth := WireExpr.binary .mul (.binary .mul s s)
+    (.binary .sub (num 3) (.binary .mul (num 2) s))
+  .binary .add (p "#v0") (.binary .mul (.binary .sub (p "#v1") (p "#v0")) smooth)
+
+/-- What the compile makes of the session's glided params: the wires with
+    every read of a glided param replaced by its ramp (`glideWire`), the
+    params with the glided base replaced by its companions, and the plan's
+    discipline entries. -/
+structure GlideLowering where
+  wires : Array Wire
+  params : Array (String × Json)
+  disciplines : Array Tropical.Plan.ParamDiscipline
+
+/-- Check every param the session declares `glide` and lower it. A glide is
+    a property of the param's value: wherever it is read, bare or through an
+    expression, it reads the ramp, so the check is about what the host
+    cannot write or the kernel cannot read, refused naming the wire:
+
+    - the param is a float (an integer param is written raw: the glide's
+      companions are float values and a start sample);
+    - no wire reads it through a lifted wire program (`liftedReaders`: an
+      array literal in the wire), whose body the ramp cannot be put into;
+    - no wire carries it, bare or in an expression, into an input that
+      declares a phase anchor (`InputDecl.anchor?`, a phasor frequency): the
+      phase is `inc·τ`, so a ramped frequency re-evaluates the whole past
+      under each increment on the way and sweeps the phase by `Δinc·τ` —
+      declare such a param `anchor`;
+    - nothing reads a companion's name, and no declared param has one.
+
+    The check sees one hop: a glided value reaching a frequency input
+    through another instance is not seen (as for `anchor`). The base param
+    has no slot (the host writes its companions, `host-param-dispatch.md`,
+    `glide`); `v0` and `v1` start at the param's value and the start sample
+    at 0, so the kernel at rest plays the value itself. A glided param that
+    nothing reads gets no companions and no table entry: it stays a raw
+    slot until wired. -/
+def glideParams (st : SessionSt) (wires : Array Wire) (params : Array (String × Json)) :
+    Except String GlideLowering := do
+  let mut wires := wires
+  let mut params := params
+  let mut disciplines : Array Tropical.Plan.ParamDiscipline := #[]
+  let declOf := fun (inst port : String) =>
+    (st.findInstance? inst).bind fun info =>
+      (info.resolvedIdx.bind st.arena.program?).bind fun prog =>
+        (prog.inputs.find? (·.name == port)).map (prog.name, ·)
+  for (p, disc) in st.paramDisciplines do
+    let .glide durSec := disc | continue
+    let what := s!"param '{p}' is declared glide"
+    let f := st.paramFormat p
+    unless f.isDefault do
+      throw s!"{what} but is {f.describe}; a glide ramps a float value, and an integer param is written raw"
+    let companions := glideCompanions p
+    if let some c := companions.find? fun c => st.params.any (·.1 == c) then
+      throw s!"{what}, and its glide companion '{c}' is also declared as a param; rename that param"
+    for c in companions do
+      let readers := liftedReaders st c
+      if let some w := wires.find? fun w => w.expr.paramNames.contains c || w.expr.deps.any readers.contains then
+        throw s!"{what} but input '{w.instName}.{w.portName}' reads its glide companion '{c}'; the companion is the host's, not the patch's"
+    let lifted := liftedReaders st p
+    if let some w := wires.find? fun w => w.expr.deps.any lifted.contains then
+      throw s!"{what} but input '{w.instName}.{w.portName}' reads it through a wire with an array literal (lifted into its own program), which the glide cannot reach; read the param outside the array literal"
+    let readers := wires.filter fun w => w.expr.paramNames.contains p
+    if let some w := readers.find? fun w => ((declOf w.instName w.portName).bind (·.2.anchor?)).isSome then
+      let ty := ((declOf w.instName w.portName).map (·.1)).getD "?"
+      throw s!"{what} but input '{w.instName}.{w.portName}' ({ty}) is a phasor frequency; its phase is inc·τ, so a ramped frequency sweeps the phase by Δinc·τ on the way — declare '{p}' anchor"
+    if readers.isEmpty then continue
+    let ramp := glideWire p durSec
+    wires := wires.map fun w =>
+      if w.expr.paramNames.contains p then { w with expr := w.expr.substParam p ramp } else w
+    let value := ((params.find? (·.1 == p)).map (·.2)).getD (toJson (0 : Nat))
+    params := params.filter (·.1 != p)
+    params := params ++ #[(companions[0]!, value), (companions[1]!, value)]
+      ++ (companions.extract 2 companions.size).map ((·, toJson (0 : Nat)))
+    disciplines := disciplines.push
+      { name := p, discipline := "glide", glideDurSec := some durSec, companions }
+  return { wires, params, disciplines }
+
 /-- Build the `SessionInput` from the engine's current session mirror: allocate,
     assert acyclic, rewrite each instance's `programName` to its stored program's
     name, build the first-instance-wins name→idx resolver, construct the resolved
@@ -457,8 +567,13 @@ def buildSessionInput (ctx : String)
   let anchored ← match anchorParams st with
     | .error e => internalError s!"{ctx}: {e}"
     | .ok r => pure r
-  let wiresPost := anchored.wires
-  let alloc := Tropical.Lowering.allocate (anchored.params.map (·.1)) st.instances
+  -- Glided params: each read becomes the ramp over the param's companions,
+  -- which replace it as slots (`glideParams`).
+  let glided ← match glideParams st anchored.wires anchored.params with
+    | .error e => internalError s!"{ctx}: {e}"
+    | .ok r => pure r
+  let wiresPost := glided.wires
+  let alloc := Tropical.Lowering.allocate (glided.params.map (·.1)) st.instances
 
   -- Preserved historical parity: the retired parsed-session path emitted the
   -- stored program name here.
@@ -510,9 +625,9 @@ def buildSessionInput (ctx : String)
     instances := coreInstances
     wiresPost
     graphOutputs := st.graphOutputs
-    params := anchored.params
+    params := glided.params
     paramTypes := st.paramTypes
-    paramDisciplines := anchored.disciplines
+    paramDisciplines := anchored.disciplines ++ glided.disciplines
     alloc
     root := rootCore
     arena := rootArena

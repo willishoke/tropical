@@ -991,7 +991,43 @@ describe('anchored param', () => {
   })
 
   test('a discipline a patch cannot declare is refused at load', async () => {
-    const env = await client.callError('load', { program: patch('glide') })
-    expect(env.message).toContain("discipline 'glide' is not declarable on a patch-bay param")
+    const env = await client.callError('load', { program: patch('velocity') })
+    expect(env.message).toContain("discipline 'velocity' is not declarable on a patch-bay param")
+  })
+})
+
+// ─── Glided params (design/host-param-dispatch.md, "Patch-bay params") ───────
+
+describe('glided param', () => {
+  const patch = (decl: Record<string, unknown>) => ({
+    schema: 'tropical_program_2', name: 'glided',
+    body: { op: 'block', decls: [
+      { op: 'paramDecl', name: 'level', value: 0.5, discipline: 'glide', ...decl },
+      { op: 'instanceDecl', name: 'ph', program: 'ClockPhasor',
+        inputs: { clk: { op: 'clock' }, freq: 110 } },
+      { op: 'instanceDecl', name: 'vca', program: 'VCA', inputs: {
+        audio: { op: 'ref', instance: 'ph', output: 'phase' },
+        cv: { op: 'mul', args: [{ op: 'param', name: 'level' }, 2] } } },
+    ], assigns: [{ op: 'outputAssign', name: 'dac.out', expr: { op: 'ref', instance: 'vca', output: 'out' } }] },
+  })
+
+  test('set_param glides the param; its companions are refused by name; save keeps the ramp', async () => {
+    await client.callOk('load', { program: patch({ glide_dur_sec: 0.03 }) })
+    await client.callOk('set_param', { name: 'level', value: 0.25 })
+    for (const companion of ['level#v1', 'level#t0#u2']) {
+      const env = await client.callError('set_param', { name: companion, value: 0.5 })
+      expect(env.code).toBe('invalid_value')
+      expect(env.message).toContain("glide companion of the glided param 'level'")
+    }
+    const params = await client.callOk('list_params') as Array<{ name: string; value: number }>
+    expect(params).toEqual([{ name: 'level', value: 0.25 }])
+    const saved = JSON.stringify(await client.callOk('save'))
+    expect(saved).toContain('"discipline":"glide","glide_dur_sec":0.03')
+    expect(saved).not.toContain('level#v0')
+  })
+
+  test('a ramp length that is not a positive number is refused at load', async () => {
+    const env = await client.callError('load', { program: patch({ glide_dur_sec: 0 }) })
+    expect(env.message).toContain('glide_dur_sec must be a positive number of seconds')
   })
 })

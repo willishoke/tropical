@@ -222,6 +222,27 @@ def needsLift : WireExpr → Bool
   | .index a b => needsLift a || needsLift b
   | _ => false
 
+/-- Replace every read of param `p` in `e` with `r` (the session compile's
+    glide lowering, `Session.glideParams`: a glided param's reads become its
+    ramp expression). Everything else is kept as written. -/
+def substParam (e : WireExpr) (p : String) (r : WireExpr) : WireExpr :=
+  match e with
+  | .param name => if name == p then r else .param name
+  | .arr items => .arr (items.attach.map fun ⟨x, _⟩ => substParam x p r)
+  | .binary tag a b => .binary tag (substParam a p r) (substParam b p r)
+  | .unary tag a => .unary tag (substParam a p r)
+  | .broadcastTo a shape => .broadcastTo (substParam a p r) shape
+  | .clamp a b c => .clamp (substParam a p r) (substParam b p r) (substParam c p r)
+  | .select a b c => .select (substParam a p r) (substParam b p r) (substParam c p r)
+  | .arraySet a b c => .arraySet (substParam a p r) (substParam b p r) (substParam c p r)
+  | .index a b => .index (substParam a p r) (substParam b p r)
+  | e => e
+termination_by sizeOf e
+decreasing_by
+  all_goals first
+    | (have := Array.sizeOf_lt_of_mem ‹_ ∈ items›; simp; omega)
+    | (simp; omega)
+
 -- ── Pretty-printing (list_wiring / get_info) ─────────────────────────────────
 
 /-- Infix symbols (the old `prettyExpr` table; camelCase bit ops and

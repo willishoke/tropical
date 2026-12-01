@@ -222,22 +222,43 @@ private def paramFormatOf (context name : String) (d : JsonV) :
       internalError s!"{context}: paramDecl '{name}': {e}"
   pure f
 
+/-- The ramp length a `glide` declares when its `paramDecl` gives none:
+    0.005 s, the playground's glide window (`Playground/Report.lean`), so
+    `glide` means one thing across the two front doors unless stated. -/
+def defaultGlideDurSec : Lean.JsonNumber := ⟨5, 3⟩
+
 /-- A `paramDecl`'s declared write discipline: `discipline`, absent or
-    `"raw"` (written as is) or `"anchor"` (a phasor frequency retuned without
-    a phase jump; `design/host-param-dispatch.md`). Which ports make an
-    `anchor` valid is the compile's check, where the wiring is known. The
-    other disciplines a host knows are not declarable here: `glide` needs a
-    smoothing expression in the kernel, `anchor_clock` and `velocity` a
-    master-clock transport that patch-bay programs do not have. -/
+    `"raw"` (written as is), `"anchor"` (a phasor frequency retuned without
+    a phase jump) or `"glide"` (each write ramps from the current value to
+    the target over `glide_dur_sec` seconds, a positive number, by default
+    `defaultGlideDurSec`); `design/host-param-dispatch.md`, "Patch-bay
+    params". Which ports make one valid is the compile's check, where the
+    wiring is known. `glide_dur_sec` on anything but a `glide` is refused.
+    The other disciplines a host knows are not declarable here:
+    `anchor_clock` and `velocity` need a master-clock transport that
+    patch-bay programs do not have. -/
 private def paramDisciplineOf (context name : String) (d : JsonV) :
     SessionM (Option ParamWrite) := do
-  match d.getField? "discipline" with
-  | none | some (.str "raw") => pure none
-  | some (.str "anchor") => pure (some .anchor)
-  | some (.str s) =>
-    internalError s!"{context}: paramDecl '{name}': discipline '{s}' is not declarable on a patch-bay param (raw or anchor)"
-  | some _ =>
-    internalError s!"{context}: paramDecl '{name}': discipline must be a string (raw or anchor)"
+  let what := s!"{context}: paramDecl '{name}'"
+  let dur? := d.getField? "glide_dur_sec"
+  let disc ← match d.getField? "discipline" with
+    | none | some (.str "raw") => pure none
+    | some (.str "anchor") => pure (some ParamWrite.anchor)
+    | some (.str "glide") =>
+      match dur? with
+      | none => pure (some (ParamWrite.glide defaultGlideDurSec))
+      | some (.num n) =>
+        if n.mantissa > 0 then pure (some (ParamWrite.glide n))
+        else internalError s!"{what}: glide_dur_sec must be a positive number of seconds, got {n}"
+      | some _ => internalError s!"{what}: glide_dur_sec must be a positive number of seconds"
+    | some (.str s) =>
+      internalError s!"{what}: discipline '{s}' is not declarable on a patch-bay param (raw, anchor or glide)"
+    | some _ =>
+      internalError s!"{what}: discipline must be a string (raw, anchor or glide)"
+  match disc, dur? with
+  | some (.glide _), _ | _, none => pure disc
+  | _, some _ =>
+    internalError s!"{what}: glide_dur_sec is the ramp length of a glide; it declares discipline '{(disc.getD .raw).wire}'"
 
 /-- Walk a normalized v2 node into the session (additive; `loadPatch`
     clears first). Canonical order is body parameter declarations,
@@ -290,7 +311,7 @@ def ingestProgram (node : JsonV) (merge : Bool) : SessionM Unit := do
         let disc? ← paramDisciplineOf context name d
         if let some (_, first) := seen.find? (·.1 == name) then
           if first != disc? then
-            internalError s!"{context}: paramDecl '{name}' is declared twice with different disciplines ({(first.getD .raw).wire}, then {(disc?.getD .raw).wire}); declare each param once"
+            internalError s!"{context}: paramDecl '{name}' is declared twice with different disciplines ({(first.getD .raw).describe}, then {(disc?.getD .raw).describe}); declare each param once"
           continue
         seen := seen.push (name, disc?)
         let st ← get
