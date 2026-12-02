@@ -1,4 +1,4 @@
-Status: Current
+Status: Historical (2026-07-28). Review record of the July legacy retirement; it has not been re-run since. Not a description of current main.
 
 # Stale-token audit
 
@@ -37,7 +37,7 @@ must fit one of these reviewed buckets.
 The following documents are retained as design/migration records and carry an
 at-point-of-use historical or superseded status:
 
-- [`archive/TESTING.md`](archive/TESTING.md)
+- [`archive/TESTING.md`](TESTING.md)
 - [`bugs/lean_port_findings.md`](bugs/lean_port_findings.md)
 - [`emitarrow-cutover-handoff.md`](emitarrow-cutover-handoff.md)
 - [`lean_port.md`](lean_port.md)
@@ -46,24 +46,24 @@ at-point-of-use historical or superseded status:
 - [`voice-ports-handoff.md`](voice-ports-handoff.md)
 
 The benchmark spike
-[`active_set_spike/findings.md`](../benchmarks/llvm/active_set_spike/findings.md)
+[`active_set_spike/findings.md`](../../benchmarks/llvm/active_set_spike/findings.md)
 is also explicitly historical; it measures a rejected/retired scheduler design.
-The current [`playground/README.md`](../playground/README.md) labels its older
+The current [`playground/README.md`](../../playground/README.md) labels its older
 compile-scaling subsection as a historical measurement record.
 
 ## Retired-boundary hits
 
-- [`NumericProgramParser.hpp`](../engine/runtime/NumericProgramParser.hpp)
+- [`NumericProgramParser.hpp`](../../engine/runtime/NumericProgramParser.hpp)
   names retired fields only to reject them.
-- [`FlatRuntime.cpp`](../engine/runtime/FlatRuntime.cpp) explicitly states that
+- [`FlatRuntime.cpp`](../../engine/runtime/FlatRuntime.cpp) explicitly states that
   publication performs no by-name state transfer.
-- [`engine/tests`](../engine/tests/) names `tropical_plan_4` only in a negative
+- [`engine/tests`](../../engine/tests/) names `tropical_plan_4` only in a negative
   boundary test.
-- [`PlanDecode.lean`](../lean/Tropical/PlanDecode.lean) names retired fields
+- [`PlanDecode.lean`](../../lean/Tropical/PlanDecode.lean) names retired fields
   only to reject them.
-- [`WireExpr.lean`](../lean/Tropical/WireExpr.lean),
-  [`Raise.lean`](../lean/Tropical/Parse/Raise.lean), and
-  [`mcp/errors.test.ts`](../mcp/errors.test.ts) name retired Program-2
+- [`WireExpr.lean`](../../lean/Tropical/WireExpr.lean),
+  [`Raise.lean`](../../lean/Tropical/Parse/Raise.lean), and
+  [`mcp/errors.test.ts`](../../mcp/errors.test.ts) name retired Program-2
   spellings only at rejection boundaries and their tests.
 
 ## Audit outcome

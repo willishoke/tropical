@@ -1,4 +1,4 @@
-Status: Historical — not a description of current main
+Status: Historical (2026-06-28). Phases 0 and 1 landed (a3f22fa); the voice-port surface was deleted with the literate surface language in f611e3e. Not a description of current main.
 
 # Voice-ports sprint — handoff
 
@@ -30,7 +30,7 @@ cd /Users/willishoke/tropical-voice
 diff /tmp/a.json /tmp/b.json   # byte-identical
 ```
 
-## The design (settled — see `design/voice-ports-plan.md` for the full pass)
+## The design (settled — see `design/archive/voice-ports-plan.md` for the full pass)
 
 tropical = **cartesian, untraced, multi-port** category of clock-indexed closed
 forms ("arrows at home" over a closed/pure/compilable base, not Hask). Effects are

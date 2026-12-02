@@ -1,9 +1,9 @@
-Status: Historical — not a description of current main
+Status: Historical (2026-06-11). Postmortem from the Lean port; the register and by-name hot-swap transfer machinery it describes no longer exists (no state crosses a hot-swap: `engine/runtime/FlatRuntime.cpp`). Not a description of current main.
 
 # Bugs surfaced by the Lean port
 
 Production defects found while porting the engine to Lean
-(`design/lean_port.md`). None were found by the existing test suite;
+(`design/archive/lean_port.md`). None were found by the existing test suite;
 all were found by the port's differential gates — running two
 independent implementations of the same contract against each other
 and treating any divergence as a defect in one of them. This file is

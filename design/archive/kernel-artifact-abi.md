@@ -1,3 +1,5 @@
+Status: Historical (2026-10-27). Proposed in 244bb59 and superseded the next day by [typed-kernel.md](../typed-kernel.md); the artifact manifest is now `tropical_kernel_1` with a `tropical_plan_7` plan nested inside. Not a description of current main.
+
 # The kernel artifact — the port between the compiler and its hosts
 
 Status: **Proposed** (hexagonal sprint, S10); §2–§4 are superseded by

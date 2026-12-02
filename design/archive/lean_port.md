@@ -1,4 +1,4 @@
-Status: Historical — not a description of current main
+Status: Historical (2026-06-11). All eight phases landed; much of what it lists as the frontend's (the surface parser, `stdlib/parsed/`, `Ir/Elaborator.lean`, the strata passes) was later deleted (f611e3e, 3ca365a, f481bc6). Not a description of current main.
 
 # The Lean port — top-down migration of the compiler
 
@@ -41,7 +41,7 @@ and were retired with the oracle in Phase 8 — a differential proves
 *agreement*, not correctness, and the TS oracle was migration
 scaffolding with no forward value (see the interpreter note below).
 The production defects the gates surfaced are written up postmortem-
-style in `design/bugs/lean_port_findings.md`.
+style in `design/archive/bugs/lean_port_findings.md`.
 
 Known non-gated divergences accepted at Phase 4 (documented, not
 papered over): (1) on a nested define, typeDef registries register
@@ -56,7 +56,7 @@ entries; do it when a real session hits it or at Phase 5, whichever
 comes first.
 
 Production defects surfaced by the port's gates are written up
-postmortem-style in `design/bugs/lean_port_findings.md` (append-only).
+postmortem-style in `design/archive/bugs/lean_port_findings.md` (append-only).
 
 Golden hashes (`tests/golden/*.hash`) are now owned and rewritten
 engine-side by `tropicaltest`'s write mode (`tropicaltest --write`),

@@ -1,3 +1,5 @@
+Status: Historical (2026-08-19). Landed behind research flags in #239 (d7d9e1d); the tile kernel, both flags and the benchmark harness were deleted in 78430f9 (typed-kernel T0). Not a description of current main.
+
 # Absolute-time phaser coefficient staging decision
 
 Date: 2026-08-19

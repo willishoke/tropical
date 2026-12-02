@@ -1,3 +1,5 @@
+Status: Historical (2026-08-21). Landed in #241 (4b436ce): `Semantics/Plan.lean` and `FlatPlanWellFormed` (`Semantics/PlanWellFormed.lean`). The tile sources and fields it describes were deleted in 78430f9, and the schema is now `tropical_plan_7` (6f66b06). Not a description of current main.
+
 # Proof initiative 1 — `FlatPlan` semantics and well-formedness
 
 - **Baseline:** `origin/main` at `d7d9e1d4b4d161bf8b1e2800497d79c6381a609f`

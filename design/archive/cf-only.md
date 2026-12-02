@@ -1,3 +1,5 @@
+Status: Retired (2026-12-02). Its claim that the instrument's total state is the knobs plus τ, with no stored performance history, cannot hold: you can't play an instrument with no live inputs, and continuous live inputs need per-write state, which the host keeps in named param slots under the plan's write disciplines ([host-param-dispatch.md](../host-param-dispatch.md)). The kernel stays pure. The palindrome test and `ReversibleProbe` it cites were retired in 04b11ac. The current thesis is in [architecture.md](../architecture.md). Not a description of current main.
+
 # Closed-form-only: the commitment
 
 This document is the contract for the CF-only rearchitecture. It states

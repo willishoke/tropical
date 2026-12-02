@@ -1,3 +1,5 @@
+Status: Historical (2026-08-21). Landed in part in #241 (4b436ce): `stageSig_sound` is proved (Trust `STAGE_SIGNATURE_CLASSIFICATION_IS_CONSERVATIVE`); the nontrivial Stage0 refinement is still conditional (`STAGE0_TYPED_SPLIT_REFINES_PLAN`, open). The TileStage and shift half was deleted in 78430f9, not left open. Not a description of current main.
+
 # Proof initiative 4 — stage-signature soundness and staging refinement
 
 - **Baseline:** `origin/main` at `d7d9e1d4b4d161bf8b1e2800497d79c6381a609f`

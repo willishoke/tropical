@@ -1,3 +1,5 @@
+Status: Historical (2026-07-03). Pre-implementation scoping. The backend shipped differently: `Ir/EmitMsl.lean` (42f0907) and `engine/metal/MetalKernel` dual-loaded inside `FlatRuntime`, built with CMake `TROPICAL_METAL`; there is no sibling `MetalRuntime`. Not a description of current main.
+
 # Metal emitter — scoping evaluation
 
 What it would take to add a Metal (MSL) backend alongside the LLVM emitter, so heavy

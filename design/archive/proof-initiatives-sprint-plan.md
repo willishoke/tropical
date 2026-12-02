@@ -1,3 +1,5 @@
+Status: Historical (2026-08-21). The sprint landed in #241 (4b436ce) with the Stage0, clock-rail and reduction-order refinements still open; its tile and `shiftSampleIndex` scope was deleted in 78430f9. Live proof status is the Trust.lean ledger ([trust-boundary.md](../trust-boundary.md)). Not a description of current main.
+
 # Pipeline proof sprint — five parallel initiatives
 
 - **Ground-truth baseline:** `origin/main`
@@ -14,7 +16,7 @@ audio environment. Plan sinks are pushed logical output channels, while scope
 taps remain pull observations over retained slots. Stereo is the first required
 case of the general multichannel model. The frozen schema, authoring, kernel,
 host, and proof obligations are recorded in
-[`stereo-output-contract.md`](stereo-output-contract.md).
+[`stereo-output-contract.md`](../stereo-output-contract.md).
 
 ## Integrated status — 2026-08-26
 

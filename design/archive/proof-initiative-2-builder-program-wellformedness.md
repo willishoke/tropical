@@ -1,3 +1,5 @@
+Status: Historical (2026-08-21). Landed in #241 (4b436ce): `Semantics/WellFormed.lean` and `EmitArrow/BuilderLaws.lean`. The tile and `shiftSampleIndex` clauses are moot: that code was deleted in 78430f9. Not a description of current main.
+
 # Proof initiative 2 — builder and program well-formedness preservation
 
 - **Baseline:** `origin/main` at `d7d9e1d4b4d161bf8b1e2800497d79c6381a609f`

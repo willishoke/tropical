@@ -1,4 +1,4 @@
-Status: Historical — not a description of current main
+Status: Historical (2026-06-28). Abandoned: voice ports were deleted with the literate surface language in f611e3e. Not a description of current main.
 
 # Voice-port admission — design fork (for architect review)
 
@@ -182,4 +182,4 @@ should know they exist when weighing cost:
 - `Wiring.lean:56-81` PortType inductive + parsePortType?; `:123-161` checkArrayConnection
 - `Session.lean:102-142` SessionSt (no parsed-program field); `:84-89` InstanceInfo.resolvedIdx
 - `Parse/VoiceDesugar.lean:32-38` VoiceBinding; `:126-134` desugarProgram (strips voice port)
-- `design/voice-ports-plan.md`, `design/voice-ports-handoff.md` — the locked representation + sprint
+- `design/archive/voice-ports-plan.md`, `design/archive/voice-ports-handoff.md` — the locked representation + sprint

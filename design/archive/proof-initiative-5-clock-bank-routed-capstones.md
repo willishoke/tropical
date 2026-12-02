@@ -1,3 +1,5 @@
+Status: Historical (2026-08-21). Landed in #241 (4b436ce) as conditional theorems (`compileClockRail_refines`, `compileBankSum_execReductionRegion`, `compileRoutedSum_execRoutedRegion`); the remaining work is Trust rows `CLOCK_RAIL_IS_EXACT` (open), `REDUCE_REGION_EXECUTES_IN_ARRAY_ORDER` (open) and `ROUTED_SUM_PRESERVES_AUTHORED_ORDER` (evidence-backed). Not a description of current main.
+
 # Proof initiative 5 — clock, bank, and routed source-to-plan capstones
 
 - **Baseline:** `origin/main` at `d7d9e1d4b4d161bf8b1e2800497d79c6381a609f`

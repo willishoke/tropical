@@ -1,3 +1,5 @@
+Status: Historical (2026-07-28). Record of the consolidation sprint, closed with the local release candidate signed in b9d2b7a. The Metal blocker it records was cleared on 2026-07-30: Live Metal qualified at Bdev=512/Rgpu=512 with the four-tile epoch worker on the recorded M1 Pro ([findings](../../../benchmarks/metal_live/findings.md)); Linux CI runs on every pull request to `main` (`.github/workflows/ci.yml`). Not a description of current main.
+
 # Tropical consolidation sprint — staff engineer master handoff
 
 - **Sprint window:** Tuesday 2026-07-28 through Monday 2026-08-10

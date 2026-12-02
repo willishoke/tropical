@@ -1,3 +1,5 @@
+Status: Historical (2026-07-28). Record of the consolidation sprint, closed with the local release candidate signed in b9d2b7a. Not a description of current main.
+
 # Day-1 release baseline
 
 - **Baseline commit:** `9c492dd52503ee654cb927d9bca67fd97c817cb0`

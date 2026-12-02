@@ -1,3 +1,5 @@
+Status: Historical (2026-07-29). The `denoteSig`/`lowerSigTree` slice recorded here was deleted with the recursive `Sig` tree in the ID-native cutover (#237, 1c63398); the current results are `denoteExpr_extends` (`Semantics/Expr.lean`) and `toResolved_preserves_denotation` (`Semantics/Strata.lean`). Not a description of current main.
+
 # Semantic spine: first checked slice
 
 Decision date: 2026-07-27

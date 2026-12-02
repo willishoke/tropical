@@ -1,3 +1,5 @@
+Status: Historical (2026-06-28). Phase 1 landed (a3f22fa); the voice-port surface was deleted with the literate surface language in f611e3e. Its semantics section is not the current composition semantics: the time leaf is τ (6f66b06). Not a description of current main.
+
 # Voice ports — pointfree generic effects (sprint plan)
 
 Off origin/main (native-DAG merged, 13c51ea). The forcing example is the flanger;

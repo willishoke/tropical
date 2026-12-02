@@ -1,3 +1,5 @@
+Status: Historical (2026-07-28). Record of the consolidation sprint, closed with the local release candidate signed in b9d2b7a. Not a description of current main.
+
 # Architecture truth pass — sprint handoff
 
 - **Sprint:** 2026-07-28 through 2026-08-10

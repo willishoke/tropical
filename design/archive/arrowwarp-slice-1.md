@@ -1,3 +1,5 @@
+Status: Historical (2026-06-29). Slice 1 (d7cd85f) of what was renamed EmitArrow in 0c17877; the strata pipeline, codecs, verbs and paths it names were retired (f481bc6). Not a description of current main.
+
 # ArrowWarp — vertical slice 1 (the flanger, gated)
 
 Branch `feat/voice-wire-binding` (the voice-ports sprint has turned into the

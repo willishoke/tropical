@@ -1,3 +1,5 @@
+Status: Historical (2026-08-13). Phase-3 checkpoint of the ID-native `Sig` cutover, completed in #237 (1c63398); the `Arena*` modules it names were promoted to their final names there. Not a description of current main.
+
 # Arena-native `Sig` cutover — phase 3 handoff
 
 - **Baseline:** phase-2 checkpoint `7a20103`

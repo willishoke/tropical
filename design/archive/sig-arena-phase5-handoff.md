@@ -1,3 +1,5 @@
+Status: Historical (2026-08-15). Final checkpoint of the ID-native `Sig` cutover, merged as #237 (1c63398). Not a description of current main.
+
 # ID-native `Sig` cutover — phase 5 final checkpoint
 
 - **Baseline:** phase-3 checkpoint `238ef11`
@@ -6,7 +8,7 @@
   qualification remains environment-scoped
 
 The execution plan was
-`design/sig-arena-phase5-completion-handoff.md`. This checkpoint records the
+`design/archive/sig-arena-phase5-completion-handoff.md`. This checkpoint records the
 completed tree after recursive deletion and final API promotion.
 
 ## Final production surface

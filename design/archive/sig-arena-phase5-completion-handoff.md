@@ -1,7 +1,9 @@
+Status: Historical (2026-08-14). Executed and merged as #237 (1c63398); the final checkpoint is [sig-arena-phase5-handoff.md](sig-arena-phase5-handoff.md). Not a description of current main.
+
 # Arena-native `Sig` cutover — sprint completion handoff
 
 - **Starting point:** Phase-5 checkpoint described in
-  `design/sig-arena-phase5-handoff.md`
+  `design/archive/sig-arena-phase5-handoff.md`
 - **Historical baseline:** phase-3 checkpoint `238ef11`
 - **Date:** 2026-08-14
 - **Status:** Ready to execute
@@ -505,5 +507,5 @@ The sprint is complete only when all of the following are true:
 - the Lean trust-site inventory is empty and audited;
 - the combined build, focused gates, trust checks, and full non-Metal suite
   meet the qualification rules above; and
-- `design/sig-arena-phase5-handoff.md` can be closed with a final checkpoint
+- `design/archive/sig-arena-phase5-handoff.md` can be closed with a final checkpoint
   containing the promoted API and deletion evidence.

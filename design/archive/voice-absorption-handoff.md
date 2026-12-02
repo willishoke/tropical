@@ -1,3 +1,5 @@
+Status: Historical (2026-06-28). Abandoned: voice ports, `VoiceDesugar` and the surface parser were deleted with the literate surface language in f611e3e. Not a description of current main.
+
 # Voice-source absorption & shared-source semantics — design fork (for architect review)
 
 **Status:** REFRAMED + down to one spike (2026-06-28 discussion). The design
@@ -157,4 +159,4 @@ illegal).
 - `Lowering.lean:362-392` sessionToParsed instance list (where exclusion must happen)
 - `Plan.lean` InstanceFunction (no consumed/absorbed field)
 - `voice-ports-plan.md:38-42` the cost model (hash-cons on (closedform, clock)); `:90-94` Phase 2 diagonal
-- `design/voice-admission-handoff.md` — the companion fork (how the program is admitted at all)
+- `design/archive/voice-admission-handoff.md` — the companion fork (how the program is admitted at all)

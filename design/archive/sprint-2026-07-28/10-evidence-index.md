@@ -1,3 +1,5 @@
+Status: Historical (2026-07-28). Record of the consolidation sprint, closed with the local release candidate signed in b9d2b7a. The Metal blocker it records was cleared on 2026-07-30: Live Metal qualified at Bdev=512/Rgpu=512 with the four-tile epoch worker on the recorded M1 Pro ([findings](../../../benchmarks/metal_live/findings.md)); Linux CI runs on every pull request to `main` (`.github/workflows/ci.yml`). Not a description of current main.
+
 # Consolidation sprint evidence index
 
 - **Baseline:** `9c492dd52503ee654cb927d9bca67fd97c817cb0`
@@ -39,7 +41,7 @@ evidence.
 ## Metal qualification result
 
 The single final B512/D3 actual-DAC attempt is
-[`final-soak-b512-d3-1800s-bd7c9bf-m1pro-20260728.jsonl`](../../benchmarks/metal_live/data/final-soak-b512-d3-1800s-bd7c9bf-m1pro-20260728.jsonl)
+[`final-soak-b512-d3-1800s-bd7c9bf-m1pro-20260728.jsonl`](../../../benchmarks/metal_live/data/final-soak-b512-d3-1800s-bd7c9bf-m1pro-20260728.jsonl)
 (SHA-256
 `ab03fbc7ad849799cb0a770c4858d552ccba5d6c505d13792ae8b532e9e8bfd0`).
 It aborted after 450.050 measured seconds at the scheduled clock jump: one

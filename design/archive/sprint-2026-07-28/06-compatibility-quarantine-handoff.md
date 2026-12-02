@@ -1,3 +1,5 @@
+Status: Historical (2026-07-28). Record of the consolidation sprint, closed with the local release candidate signed in b9d2b7a. Not a description of current main.
+
 # Legacy compatibility quarantine — sprint handoff
 
 > **Outcome (2026-07-28): completed and superseded by staff decision S-09.**

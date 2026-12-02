@@ -1,3 +1,5 @@
+Status: Historical (2026-08-21). Landed in #241 (4b436ce): `toResolved_preserves_denotation` (`Semantics/Strata.lean`); Trust row `TO_RESOLVED_PRESERVES_PROGRAM_DENOTATION` is proved. Not a description of current main.
+
 # Proof initiative 3 — `EArena.toResolved` denotation preservation
 
 - **Baseline:** `origin/main` at `d7d9e1d4b4d161bf8b1e2800497d79c6381a609f`

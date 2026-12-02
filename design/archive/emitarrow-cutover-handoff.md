@@ -1,11 +1,11 @@
-Status: Superseded by [the current architecture](architecture.md)
+Status: Historical (2026-06-29). The cutover completed: the strata pipeline retired in f481bc6 and EmitArrow is the trunk. See [the current architecture](../architecture.md). Not a description of current main.
 
 # EmitArrow cutover — handoff (the strangler endgame)
 
 How to get from "EmitArrow is a verified front end **beside** the pipeline" to
 "EmitArrow **is** the middle, and the strata passes are deleted." Lets a fresh
 session execute the cutover without re-deriving the design. See PR #195 for the
-slices; `design/arrowwarp-slice-1.md` (historical) and the
+slices; `design/archive/arrowwarp-slice-1.md` (historical) and the
 `project_arrow_edsl_rearchitecture` memory for the theory.
 
 ## Vocabulary — which "emit" (read this first)
@@ -208,7 +208,7 @@ at a stateful effect (the ceded island) — the UX must say so there.
   differential-gated). Remaining float residue is deliberate and enumerated in
   `design/fixed-carrier.md` (envelope `exp`, param landings, DAC scale). The
   motivating consequence for Metal is recorded in
-  `design/metal-emitter-evaluation.md`.
+  `design/archive/metal-emitter-evaluation.md`.
 
 ## Code map
 

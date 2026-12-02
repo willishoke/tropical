@@ -1,3 +1,5 @@
+Status: Historical (2026-07-19). The registered atoms are now `residueCompose`, `bloomGamma` and `blockCompose`, and the live-pole crossing is gated (WS-LP); `lean/Tropical/Tropicaltest/SeamSweep.lean` is the current contract. Not a description of current main.
+
 # The seam-atom contract — the island's one promise
 
 The modal island grew a composition algebra (residue calculus, divided

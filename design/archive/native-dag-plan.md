@@ -1,4 +1,4 @@
-Status: Superseded by [the current architecture](architecture.md)
+Status: Historical (2026-06-28). Phase A landed in 78626a0 (#190); the strata pipeline and `CoreArena` it builds on were retired in f481bc6 and c9af0c4. See [the current architecture](../architecture.md). Not a description of current main.
 
 # Native-DAG strata refactor (#190) — execution plan
 
