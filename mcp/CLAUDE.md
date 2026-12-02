@@ -78,12 +78,20 @@ cycles at all" rule — inter-instance cycles are rejected outright, at
 every boundary that constructs a graph (`Ir/Cycles.lean`). (A
 recursive filter on live or broadband input has no closed form; that
 island is ceded on purpose to a future stateful sister runtime,
-"supertropical" — see `design/cf-only.md`.) The WASM backend consumes
+"supertropical" — see `design/archive/cf-only.md`.) The WASM backend consumes
 the same `tropical_plan_7` and is held to sample-for-sample equivalence
 with the JIT (`tests/web/wasm_vs_jit`).
 
 A compile error doesn't kill the session; it returns a structured
 error envelope (see below) and the previous kernel keeps playing.
+
+The new kernel is published at the current τ, but the swap carries only
+the sample index: every slot reseeds from the new plan. Raw params come
+back at their last value; a glide in flight lands on its target; an
+anchored `#phase` returns to 0, so an anchored oscillator jumps.
+Continuity across a structural edit is currently unsupported; structural
+edits are an authoring operation (the `anchor-continuity/structural-edit`
+expected failure records it).
 
 ## SessionSt
 
@@ -139,7 +147,7 @@ not a real instance.
 
 New DSP types are **not** defined over the wire. They are authored as
 `Tropical.Stdlib` arrow-combinator builders in Lean and booted directly
-by the engine (21 at present) — no parse bridge, no literate `.md`
+by the engine (20 at present, `stdlibBuilders`) — no parse bridge, no literate `.md`
 surface language. The former `define_program` tool and its entire
 generics apparatus (`type_params` / `type_args`, monomorphization, the
 specialization cache) are gone; every registered program is concrete.
@@ -169,8 +177,9 @@ All of these update the same ordered, typed `SessionSt.wires` collection and
 recompile; they are shape conveniences for common graph patterns.
 
 - `wire` — set and/or remove input wires in a single recompile. The
-  audio-output bus is `instance: "dac", input: "out"`; multiple wires
-  to it sum into the mono mix.
+  audio-output bus is `instance: "dac", input: "out"`, with an optional
+  `channel` (a non-negative integer, default 0); wires to the same
+  channel sum. A remove on `dac` without `channel` removes every output.
 - `wire_chain` — N instances in series, optional initial expression
   into the first input.
 - `wire_zip` — pairwise sources → targets.
@@ -181,7 +190,7 @@ recompile; they are shape conveniences for common graph patterns.
 (There is no `feedback` tool. Feedback loops require per-sample state,
 which the closed-form-only language does not have — cycles are rejected
 outright. Recursive filtering of live input belongs to the future
-stateful sister runtime, "supertropical"; see `design/cf-only.md`.)
+stateful sister runtime, "supertropical"; see `design/archive/cf-only.md`.)
 
 ### Program I/O
 
@@ -220,6 +229,13 @@ stateful sister runtime, "supertropical"; see `design/cf-only.md`.)
   `invalid_value` naming the range (Q16.16: `[-32768, 32768)`), and nothing
   is written.
 - `list_params` — registered params and their current values.
+
+### RPC-only methods
+
+The `--rpc` / `--serve` dispatch (`Engine/Front.lean`) also answers
+methods that are not registered as MCP tools, for the playground and
+Reversible: `load_patch_graph`, `get_vocabulary`, `get_module_library`,
+`list_scope_taps`, `debug_render`.
 
 ### Audio control
 
