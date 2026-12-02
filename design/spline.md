@@ -159,8 +159,9 @@ Per sample, per spline:
 - the table pack, `K + 3` stores. When the controls are raw `param:`
   slots the pack is stage 0: it runs once per call, in the port kernel's
   prologue, and the frame loop only reads the table (the emitted
-  `kernel.ll` of the `spline-live` gate's patch, and of `spline-voice` as
-  it was before its controls glided; `tropicalc --out`, 2026-12-02). A
+  `kernel.ll` of a patch shaped like the `spline-live` gate's, and of
+  `spline-voice` as it was before its controls glided; `tropicalc --out`,
+  2026-12-02). A
   glided control is a ramp of τ (`glideWire`, which reads the sample
   index), so the pack and its inputs run per frame: the shipped
   `spline-voice`, `spline-tremolo` and `spline-mod` kernels pack every
