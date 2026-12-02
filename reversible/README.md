@@ -2,8 +2,10 @@
 
 The Swift/macOS control surface for Tropical. It authors downstream-only patch
 graphs against the engine-owned vocabulary and drives the same served engine
-used by other native clients. The master clock scrubs closed-form kernels
-coherently because their output is a pure function `f(τ, params)`.
+used by other native clients. The master clock scrubs closed-form kernels:
+their output is a pure function `f(τ, params)`, so scrubbing back evaluates
+the past under the current parameter vector, companion slots included — not
+a recording of what was heard.
 
 ## Run
 
@@ -52,6 +54,14 @@ reversible/scripts/bundle-app
 
 The output is `build/Reversible.app`. The bundle contains the native app,
 Tropical frontend, and runtime library.
+
+A graph edit, or a move of a structural knob, recompiles through
+`load_patch_graph` and publishes a fresh kernel at the current τ. The swap
+carries only the sample index: every slot reseeds from the new plan
+(`master.velocity` → 1, `master.tau_base` → 0, an anchored `#phase` → 0, a
+glide at its target), and the app then re-sends a non-default velocity.
+Continuity across a structural edit is currently unsupported; structural
+edits are an authoring operation.
 
 The engine must serve `load_patch_graph`. Run the binary directly—never `lake exe`
 (DYLD shadowing; see tropical/CLAUDE.md).

@@ -816,10 +816,12 @@ final class PatchModel: ObservableObject {
                 )
             }
             scopeTraces = [:]
-            // A relower transfers slots by name, so a live scrub survives it —
-            // except a COLD first compile, which seeds master.velocity at its
-            // default (1). Re-apply a non-default scrub so the slider and the
-            // running clock agree (no-op if equal).
+            // A relower carries only the sample index: every slot reseeds
+            // from the new plan, so master.velocity comes back at 1 and
+            // master.tau_base at 0 (the master clock restarts from the raw
+            // sample index). Re-apply a non-default scrub so the slider and
+            // the running clock agree (no-op if equal); it re-bases from the
+            // reset origin, not the old one.
             if velocity != 1 { params.send("master.velocity", velocity) }
             if revision == authoredRevision, let runningGeneration {
                 compileState = .running(
