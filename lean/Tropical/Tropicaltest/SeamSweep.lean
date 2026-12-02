@@ -6,7 +6,7 @@ import Tropical.Testing.ArrowOracles
 # Tropical.Tropicaltest.SeamSweep — the seam-atom witness harness
 
 The standing witness for the modal seam-crossing atoms, the executable form of
-`design/seam-atom-contract.md`. One apparatus, generic over registered
+`design/archive/seam-atom-contract.md` (historical). One apparatus, generic over registered
 `SeamAtom` instances, that re-checks each atom's stated law over its stated
 admission region on every `make validate` — the repair for the artisanal
 point-witness chain the atoms shipped with.
