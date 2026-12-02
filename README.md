@@ -54,17 +54,9 @@ kernel that can be evaluated at any τ, in any order.
 
 ## What it costs
 
-Computing phase from an absolute coordinate is more work than adding to an
-accumulator. Against Faust on a bank of sine oscillators (256 to 1024
-voices), tropical is about 2.4× slower than Faust's usual wavetable-and-accumulator
-code, and level with Faust computing the same closed form with libm's sine.
-Inside Faust, with the sine held equal, the closed form beats the
-accumulator by about 20%
-([findings](benchmarks/faust_comparison/findings.md)).
-
-The larger cost is expressiveness. Anything normally built from feedback,
-such as a recursive filter or a delay-line model, has to be re-derived in
-closed form before it can exist here.
+Anything normally built from feedback, such as a recursive filter or a
+delay-line model, has to be re-derived in closed form before it can exist
+here.
 
 ## Status
 
@@ -78,57 +70,16 @@ the compiler is specific to audio.
 
 ## History
 
-The progression explains a lot of the current shape.
-
-- **2021: egress.** A C++ modular synth written in grad school: a hierarchy
-  of module classes in a "rack", realtime output through RtAudio, an ncurses
-  UI, a VCO with sine, square and triangle waves and AM/FM inputs, and an
-  envelope. Dormant after 2022.
-- **Early 2026: revived.** CMake, then Python bindings (pybind11, soon
-  replaced by a stable C API and ctypes) with module definitions moved into
-  Python, and an LLVM ORC JIT for user-defined modules.
-- **Spring 2026: TypeScript.** A TypeScript TUI and MCP server replaced the
-  Python layer, and the compiler itself moved into TypeScript, absorbing more
-  of what had been C++. A WebAssembly emitter and an AudioWorklet player put
-  it in the browser. In May, per-instance runtime gating was removed in
-  favor of fixed topology.
-- **May to June 2026: Lean.** A Lean front door, then the TypeScript layer
-  deleted; Lean became the compiler and the MCP server. Two weeks later the
-  language went closed-form-only: registers and delays, and with them all
-  per-sample state, were removed.
-- **Late June to July 2026: the consequences.** Ten days after
-  closed-form-only, knob writes already needed state kept by the host to
-  stay continuous, and the plan began declaring a write discipline per
-  param. The same weeks brought a Lean arrow EDSL in which time is a
-  coordinate you can warp, a stateless through-zero flanger, a playground
-  with click-free parameter scrubbing, random-access scopes, modal
-  synthesis (a master clock and residue algebra,
-  gong and plucked string as closed-form modal banks, a seam algebra made
-  total over live and coincident configurations), a fixed-point carrier for
-  the sample datapath, and the Metal backend, then Metal rendering moved off
-  the audio callback. The literate surface language was deleted.
-- **Late July to August: proofs.** The strata pipeline was retired, a
-  termination campaign took partial definitions from 102 to 0, the first
-  theorems landed (bank order, clock algebra, i64 folding), along with the
-  trust ledger, a source-to-plan proof spine, and an authoring cutover to
-  arena IDs. Reversible, a native macOS control surface, arrived in August.
-- **August to September: modal composition.** A universe law for live
-  controls, routed reductions, exact two-room terminals, a phaser,
-  topology-derived hierarchical composition, independent multichannel output,
-  modal composition at coefficient time with lane-parallel banks on Metal,
-  and a block-partial-fraction terminal for repeated rooms. Also a measured
-  comparison against Faust.
-- **November 2026.** A hexagonal-core refactor; spectral families with a
-  spectral playground; a render-ahead web player; object files for ARM
-  microcontrollers with no libcalls; an `int32` kind, typed ports, and a
-  per-target `f32` float format.
-- **Late November to December 2026.** Splines (clocked splines, spline
-  spectra and surfaces, a spline oscillator, sized type families), write
-  disciplines in the patch-bay format (anchor, then glide), and a browser
-  demo with splines modulating splines and draggable control points. The
-  closed-form-only spec was retired for the current
-  [thesis](design/architecture.md#the-thesis): a pure kernel, with the
-  state that live writes need kept in named parameter slots.
+Tropical began in 2021 as egress, a small C++ modular synth written in grad
+school, and sat untouched until early 2026. Since then it has been rebuilt
+several times: Python bindings over the C++ engine, then a TypeScript
+compiler that took over most of what the C++ did, then a port to Lean, which
+landed around the same time per-sample state was removed from the language.
+Most of the work since has gone into modal synthesis in closed form, proofs
+about the compiler, a Metal backend, and most recently
+splines. In December the strict closed-form-only rule gave way to the
+current [thesis](design/architecture.md#the-thesis): live knob writes need a
+little state, and it is kept in named parameter slots.
 
 ## How it's built
 
