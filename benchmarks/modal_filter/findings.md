@@ -55,7 +55,7 @@ total actually lands.
 Faust's TOTALS are ~4–7× cheaper on this fixture shape. The gap is the
 SOURCE, not the filter: os.osc is a table oscillator (~13 effective bits —
 see `../faust_comparison/findings.md`) with one-pole envelopes, against
-tropical's closed-form exp + Q31 sine per partial (~28 bits, random-access,
+tropical's closed-form exp + Q2.30 sine per partial (~28 bits, random-access,
 warp-closed). Same accuracy-class trade as the bare-oscillator benchmark, and
 it dominates the totals here exactly as it did there.
 
