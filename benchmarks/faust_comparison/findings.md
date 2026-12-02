@@ -12,9 +12,11 @@ so codegen quality is not a hidden variable
 
 A naive "N sines" race measures the wrong thing. Faust idiomatically uses a
 phase ACCUMULATOR (one add, one wrap); tropical computes phase CLOSED FORM
-from an absolute coordinate, because that is what buys scrubbing and
-click-free hot-swap. Comparing only those two prices tropical's design choice
-and reports it as a deficiency. So:
+from an absolute coordinate, because that is what buys scrubbing. (A hot-swap
+carries only the sample index and reseeds every slot from the new plan, so
+anchored oscillators jump: continuity across a structural edit is currently
+unsupported.) Comparing only those two prices tropical's design choice and
+reports it as a deficiency. So:
 
 ```
   F1  wavetable + accumulator   what a Faust user actually ships
@@ -51,7 +53,7 @@ The cause is the sine kernel, not the architecture — and the two kernels are
 not solving the same problem. Faust's `os.osc` compiles to a **truncated**
 lookup in a 65536-entry table (one load, NO interpolation: the emitted index
 is `int(65536.0 * phase)`, clamped); tropical's `FixedSin` is a ~6-term
-fixed-point Q31 Horner polynomial with quadrant folding
+fixed-point Horner polynomial on a Q2.30 datapath with quadrant folding
 (`EmitArrow/Numerics.lean`). Measured against `libm`:
 
 ```
@@ -102,7 +104,7 @@ is a discount.**
 
 **Date:** 2026-09-02 · **Rows:** [`data/after-phasefix.jsonl`](data/after-phasefix.jsonl)
 · **Probes:** [`sine_probes/`](sine_probes/) · closed
-`design/fixedsin-vs-libm-handoff.local.md`
+`design/fixedsin-vs-libm-handoff.local.md` (a local file, not in the repo)
 
 The gap is closed. F3 is the control: it is unchanged code, so its
 reproducing the recorded baseline within 1-2% is what licenses comparing

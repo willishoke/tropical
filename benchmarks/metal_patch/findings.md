@@ -6,7 +6,7 @@ authored in `tropical_program_2` (`modal_heavy64.json`: 64 `Sin` + 64 `VCA` inst
 compiled by `diffcli compile`, rendered by the real engine. `modal_params.h` is generated
 from the patch's own coefficients; `mh64_ref.bin` is tropical's f64 render.
 
-This is the de-risk experiment from `design/metal-emitter-evaluation.md`: run a genuine
+This is the de-risk experiment from `design/archive/metal-emitter-evaluation.md`: run a genuine
 tropical patch on real Metal hardware, judge fitness by its own goldens (SNR vs tropical's
 f64 render, **not** bit-exactness), and measure the realtime win.
 
