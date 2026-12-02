@@ -2,7 +2,9 @@ Status: Current
 
 # tropical · demo
 
-One fixed circuit, four scopes, every knob live, no state anywhere:
+One fixed circuit, four scopes, every knob live. The kernel keeps no state
+between samples; a knob write moves named param slots, and an anchored or
+glided knob moves its companion slots too (`design/host-param-dispatch.md`):
 
 ```
 o1, o2 ──Σ──► ADDRESS ──► RING I·II·III·IV ──Σ──► FILTER ──► out
@@ -20,7 +22,7 @@ plumbing), `preload.js` (one verb), and `renderer/` — the instrument is the
 protocol; the app just draws it.
 
 ```
-make lean && make build          # engine (Metal on by default)
+make build && make lean          # engine (Metal on by default); lean links build/libtropical
 cd playground && bun install && bunx electron .
 ```
 
@@ -28,11 +30,16 @@ cd playground && bun install && bunx electron .
 
 ## Finding: symbolic-composition compile scaling (2026-07-08)
 
-> Historical measurement record — not a current performance baseline. These
-> rounds predate banks-as-data and later compiler/runtime changes. Keep them for
-> causal history; use
+> Historical measurement record (rounds 1–3, 2026-07-08) — not a current
+> performance baseline and not a description of current main. These rounds
+> predate banks-as-data and later compiler/runtime changes: the production
+> split is now the typed split from intern-time stage attributes
+> (`Artifact.splitTyped`), on the JIT the coefficient plan is the audio
+> kernel's own prologue rather than a second kernel run after writes (only
+> Metal keeps a CPU pre-pass), and `CodeGenOptLevel::None` is now the JIT's
+> global default. Keep them for causal history; use
 > [`benchmarks/current_baseline/findings.md`](../benchmarks/current_baseline/findings.md)
-> for current claims.
+> for the last measured baseline.
 
 The circuit's modal REVERB originally hit a compile wall super-linear in
 voice modes. Profiling (mid-compile `sample`, twice) put 100% of the time in
@@ -89,7 +96,7 @@ cuts: (2) stage-0 uniform hoisting (landed — round 3 below);
 (3) banks as tables — mode loops over array slots, making compile time
 O(1) in mode count.
 
-## Round 3: stage-0 uniform hoisting (2026-07-08)
+### Round 3: stage-0 uniform hoisting (2026-07-08)
 
 Landed as a plan-level binding-time split (`Tropical.Ir.Stage0`, applied
 by `StagedLoad` at every kernel load): a forward dataflow pass over the
