@@ -1,5 +1,11 @@
 # Inlining across compilation boundaries
 
+Status: Historical (2026-05-14). Measured for the active-set (alive-gated)
+runtime and the operadic-substrate separate-module direction; the active-set
+runtime was removed on 2026-05-20 (`0bf73ef`, `d1cca29`), and the variants
+listed as not yet implemented were never run. "Current" and "today" below mean
+2026-05-14. Not a description of current main.
+
 ## The question
 
 Can LLVM inline operations across separately-compiled module boundaries
@@ -14,7 +20,7 @@ inside this single function; LLVM's intra-procedural optimizations
 (GVN, mem2reg, jump threading, loop fusion) work across the whole
 session because there are no function boundaries between kernels.
 
-The active-set spike findings doc (`active_set_spike_findings.md`)
+The active-set spike findings doc (`../active_set_spike/findings.md`)
 explicitly relied on this: default-alive instances fold to
 unified-kernel-byte-for-byte performance because GVN sees the
 `WriteSlot const 1.0` in the scheduler preamble, forwards the store

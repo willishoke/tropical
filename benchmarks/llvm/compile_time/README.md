@@ -1,5 +1,11 @@
 # compile_time — LTO link cost on precompiled bitcodes
 
+Status: Historical (2026-05-18, `a17f792`). A clang/LTO study on synthetic C
+kernels asking whether an incremental relink could make structural edits feel
+interactive. That is no longer the goal: a structural edit recompiles the
+whole plan and is an authoring operation, and live recompile is currently
+unsupported as a performance feature. Not a description of current main.
+
 **Question.** If we cache the per-kernel compile work (Stage A) and
 only re-run the LTO link step (Stage B) on patch edits, is Stage B
 fast enough to make "add an instance and rewire it" feel
