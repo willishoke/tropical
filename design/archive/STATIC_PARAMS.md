@@ -1,6 +1,6 @@
 # Generic `Delay<N>` via Compile-Time Type Parameters
 
-> **Historical note.** This plan was written against the `tropical_program_1` schema. The feature shipped; the schema was subsequently replaced by `tropical_program_2`. The substitution mechanism (`type_params` / `type_args` / `{op:"type_param",name}`) carries over unchanged — it now operates on `ProgramNode` instead of `ProgramJSON`, and symbol names in the code (e.g. `specializeProgramJSON` → `specializeProgramNode`) have shifted accordingly.
+> **Historical note.** This plan was written against the `tropical_program_1` schema. The feature shipped (2fb7426); the schema was subsequently replaced by `tropical_program_2`. Generics were later retired with the surface language: `type_params` is now rejected at ingest (`lean/Tropical/Parse/Raise.lean`, e3f470a), and there is no `Delay` (kernels keep no state).
 
 ## Context
 
