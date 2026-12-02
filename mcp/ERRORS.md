@@ -1,6 +1,7 @@
 # Tool error envelope
 
-All MCP tool failures return a single uniform JSON shape. The goal: an LLM client can discriminate the error class, identify the offending argument, see what *would* have been accepted, and decide whether to retry — without parsing prose.
+All MCP tool failures return a single uniform JSON shape. The Lean source
+of truth is `lean/Tropical/Errors.lean`; this file is its catalog. The goal: an LLM client can discriminate the error class, identify the offending argument, see what *would* have been accepted, and decide whether to retry — without parsing prose.
 
 ## Top-level shape
 
@@ -37,7 +38,7 @@ Use when the valid set is a finite list of atoms. Covers every lookup error (pro
 ```ts
 type EnumValid = {
   kind:    "enum"
-  options: string[]   // sorted
+  options: string[]
 }
 ```
 
@@ -47,7 +48,7 @@ type EnumValid = {
 
 ### `record` — object with typed fields
 
-Use when the valid value is an object — e.g. `type_args: { N: int }`. Each field has its own spec.
+Use when the valid value is described field by field — today only `replicate`'s `count`. Each field has its own spec.
 
 ```ts
 type RecordValid = {
@@ -60,7 +61,6 @@ type FieldSpec = {
   required: boolean
   min?:     number
   max?:     number
-  options?: string[]   // for enumerated string fields
 }
 ```
 
@@ -68,7 +68,7 @@ type FieldSpec = {
 {
   "kind": "record",
   "fields": {
-    "N": { "type": "int", "required": true, "min": 1 }
+    "count": { "type": "int", "required": true, "min": 1 }
   }
 }
 ```
@@ -81,8 +81,8 @@ Use when the valid set is defined by a relation, not enumerable as a finite list
 type PredicateValid = {
   kind:      "predicate"
   predicate: string   // short name of the relation, e.g. "type_compatible"
-  expected:  unknown  // the constraint side (typically a PortType)
-  got:       unknown  // what the caller supplied (typically a PortType)
+  expected?: unknown  // the constraint side (typically a PortType)
+  got?:      unknown  // what the caller supplied (typically a PortType)
 }
 ```
 
@@ -99,49 +99,47 @@ type PredicateValid = {
 
 `suggestion` is the agent's recommended next value for `param` — a ready-to-use value of the type `param` takes, not freeform prose.
 
-- For `enum`: `string` — one element of `options`.
-- For `record`: `object` — a fully-specified record.
-- For `predicate`: usually omit. In some `type_mismatch` cases a canonical fix is knowable (see "Suggestions for type_mismatch" below).
-
-Computed for `enum` by Levenshtein nearest-neighbor against `options`. Threshold: `max(2, ⌊len/3⌋)` edits. If no candidate is within threshold, omit `suggestion` rather than guess.
+Only `enum` errors carry one: a `string`, one element of `options`,
+computed by Levenshtein nearest-neighbor against `options` (`throwEnum`,
+`nearestMatch`). Threshold: `max(2, ⌊len/3⌋)` edits; the first candidate
+wins ties. If no candidate is within threshold, `suggestion` is omitted
+rather than guessed. `record`, `predicate` and bare errors never carry one.
 
 **Agent contract:** agents that don't parse `valid` should retry with `suggestion` when present, and surface `message` to the user when it isn't. Models that do parse `valid` may use it directly. This makes `suggestion` the single field small models need to read.
 
-## Suggestions for `type_mismatch`
-
-The `predicate` case doesn't trivially yield a suggestion, but for wiring type mismatches the input space is finite and enumerable: ~5 `PortType` tags × a small number of shape combinations = maybe 30-50 structural patterns. Canonical fixes per pattern live in `mcp/type_mismatch_fixes.json` (TBD), indexed by `(expected.tag, got.tag)` plus shape relation. The compiler looks up the pattern at error time and includes a `suggestion` with a structured fix description:
-
-```json
-{ "action": "insert_broadcast", "from_shape": [],  "to_shape": [4] }
-{ "action": "no_automatic_fix", "reason": "length mismatch: [4] vs [8]" }
-```
-
-Until the table exists, `type_mismatch` errors ship without a `suggestion`.
+`type_mismatch` carries no `suggestion`. A table of canonical fixes per
+`(expected, got)` pattern was proposed and never built.
 
 ## The `code` taxonomy
 
 Codes are stable identifiers. Add new codes; never repurpose existing ones.
+The table lists every `ErrorCode` in `Errors.lean`, in its order. "—" is a
+bare envelope (no `valid`).
 
 | Code | When | `valid` kind | `retryable` |
 |---|---|---|---|
-| `unknown_program` | `add_instance` / `replicate` get a name not in the registry | `enum` | false |
+| `unknown_program` | `add_instance` / `replicate` get a name not in the registry (file ingest: `internal_error`) | `enum` (registered types, plus each family's member at the written size) | false |
 | `unknown_instance` | any tool gets an instance name that doesn't exist | `enum` | false |
-| `instance_exists` | `add_instance` / `replicate` would shadow a name | — | false |
 | `unknown_input` | wiring tool gets a port name not on the named instance | `enum` (scoped to that instance) | false |
-| `unknown_output` | wiring tool gets an output name not on the named instance | `enum` (scoped to that instance) | false |
+| `unknown_output` | wiring tool gets an output name not on the named instance; a `dac` wire names an input other than `out` | `enum` (scoped to that instance); — for `dac` | false |
 | `unknown_param` | `set_param` gets a name not in the param registry | `enum` | false |
-| `invalid_type_args` | generic program instantiated with wrong/missing `type_args` | `record` | false |
-| `type_mismatch` | wiring source and dest have incompatible `PortType` | `predicate` | false |
-| `shape_mismatch` | array shapes don't broadcast | `predicate` | false |
-| `length_mismatch` | `wire_zip` / similar: paired arrays differ in length | `predicate` | false |
-| `arity_error` | too few / many args (e.g. `wire_chain` < 2 instances) | `predicate` | false |
-| `missing_argument` | required tool arg absent | — | false |
-| `invalid_value` | value out of allowed range or wrong primitive type; a wire expression the grammar refuses | `record` or `predicate` (absent for bare refusals) | false |
-| `compile_failed` | `applyFlatPlan` / JIT compilation error | — | false |
-| `audio_error` | DAC open / device error | — | varies |
-| `internal_error` | uncaught exception not classified above | — | false |
+| `unknown_device` | `start_audio` gets a `device_name` no device's name contains | `enum` (device names) | false |
+| `instance_exists` | `add_instance` / `replicate` would shadow a name | — | false |
+| `invalid_type_args` | non-empty `type_args` passed (no program declares type params) | — | false |
+| `type_mismatch` | wiring source and dest have incompatible `PortType` | `predicate` (`type_compatible`) | false |
+| `shape_mismatch` | reserved; not currently raised | — | — |
+| `length_mismatch` | `wire_zip`: `sources` and `targets` differ in length | — | false |
+| `arity_error` | `wire_chain` with < 2 instances and no `initial_expr`; `fan_in` with no sources | — | false |
+| `missing_argument` | required tool arg absent (`load` / `merge` with neither path nor program; `export_program` without `name` or `outputs`) | — | false |
+| `invalid_value` | value out of allowed range or wrong primitive type; a wire expression the grammar refuses; a reserved name; a type-family spelling that names no member | `record` (`replicate` `count`), `predicate` (family size out of range), else — | false |
+| `invalid_state` | `stop_audio` before any `start_audio` ("DAC has not been created yet.") | — | false |
+| `compile_failed` | reserved; not currently raised (a failed session compile is `internal_error`, see `mcp/CLAUDE.md`) | — | — |
+| `audio_error` | reserved; not currently raised | — | — |
+| `internal_error` | uncaught exception not classified above, including a failed session compile and file-ingest failures | — | false |
 
-`retryable: true` is reserved for transient failures. Validation errors are never retryable — the args need to change.
+`retryable: true` is reserved for transient failures; no current raise
+site sets it. Validation errors are never retryable — the args need to
+change.
 
 **Wire expressions.** The wire grammar is a closed inductive
 (`Tropical.WireExpr`) whose JSON decoder is the single refusal site: a
@@ -170,57 +168,21 @@ suggestion (`PeriodicCatmulRom12` → `PeriodicCatmullRom12`). File ingest
 reports the same messages as `internal_error`. Messages cut names past 64
 characters.
 
-## Suggestion computability
+## Helpers
 
-| Code | Suggestion computed by |
-|---|---|
-| `unknown_program`, `unknown_instance`, `unknown_input`, `unknown_output`, `unknown_param` | Levenshtein over `valid.options` |
-| `instance_exists` | Append `_2`, `_3`, … until free |
-| `invalid_type_args` | Clamp to nearest in-range value, or read default from `FieldSpec` |
-| `invalid_value` | Clamp to range |
-| `type_mismatch` | Lookup in `type_mismatch_fixes.json` (pending) |
-| `shape_mismatch` | Expected shape (compiler knows it — that's why it failed) |
-| `length_mismatch`, `arity_error`, `missing_argument`, `compile_failed`, `audio_error`, `internal_error` | No suggestion |
+`lean/Tropical/Errors.lean` builds every envelope through four throw
+helpers, one per fail-shape, generic over the engine and session monads:
 
-## Conversion rules (mechanical)
+- `throwEnum code param value options (message?)` — computes
+  `suggestion` by `nearestMatch` and synthesizes the message when none is
+  given;
+- `throwRecord code param value fields (message?)`;
+- `throwPredicate code param value predicate expected? got? (message?)` —
+  no `suggestion`;
+- `throwBare code message (retryable := false) (param?) (value?)`.
 
-For each existing `throw new Error(...)` site:
-
-1. Classify against the `code` table. If it doesn't fit, add a new code to the table *before* converting.
-2. Identify `param` and `value` from the throw site's local variables.
-3. Build `valid` per the `kind` for that code.
-4. Compute `suggestion` per the computability table.
-5. Replace `throw new Error(msg)` with `throw new ToolError({ code, message, retryable, param, value, valid, suggestion })`.
-6. If the throw originates from a helper that throws plain `Error`, wrap the call site in `try/catch` and re-tag.
-
-## Helper API
-
-```ts
-class ToolError extends Error { envelope: ErrorEnvelope }
-
-function failEnum(opts: {
-  code: ErrorCode, param: string, value: unknown,
-  options: string[], message?: string,
-}): never
-
-function failRecord(opts: {
-  code: ErrorCode, param: string, value: unknown,
-  fields: Record<string, FieldSpec>, message?: string,
-}): never
-
-function failPredicate(opts: {
-  code: ErrorCode, param: string, value: unknown,
-  predicate: string, expected: unknown, got: unknown,
-  suggestion?: unknown, message?: string,
-}): never
-
-function failBare(opts: {
-  code: ErrorCode, message: string, retryable?: boolean,
-  param?: string, value?: unknown,
-}): never
-```
-
-If `message` is omitted the helper synthesizes one from the structured fields. `suggestion` is computed inside `failEnum` automatically.
+`internalError message` is `throwBare .internalError`. `Failure.raw`
+passes an already-structured lower-boundary error through unchanged.
 
 ## What this is NOT
 

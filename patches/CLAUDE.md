@@ -15,7 +15,7 @@ under `web/patches/` and is precompiled via `bun web/build_patches.ts`.
   "body": {
     "op": "block",
     "decls": [
-      { "op": "instanceDecl", "name": "Osc1", "program": "SinOsc", "inputs": { "freq": 440 } }
+      { "op": "instanceDecl", "name": "Osc1", "program": "FixedSinOsc", "inputs": { "freq": 440 } }
     ],
     "assigns": [
       { "op": "outputAssign", "name": "dac.out",
@@ -34,7 +34,8 @@ under `web/patches/` and is precompiled via `bun web/build_patches.ts`.
   at ingest; register and delay declarations are not part of the current
   patch-bay language.
 - **body.assigns** — `outputAssign` wires expressions to named output
-  boundaries, including `dac.out`. There is no next/update assignment.
+  boundaries, including `dac.out` (whose `expr` must be a `ref`). There is
+  no next/update assignment.
 - **body.decls parameter declarations** — `paramDecl` entries declare
   named control parameters. The MCP `set_param` tool changes values after
   load. A param is `float` unless it says `"type": "int32"` or `"int"`; an
@@ -93,14 +94,14 @@ scalar ops: `add`, `sub`, `mul`, `div`, `mod`, `floorDiv`, `neg`,
 `abs`, `sqrt`, `ldexp`, `floatExponent`, `lt`, `lte`, `gt`, `gte`,
 `eq`, `neq`, `and`, `or`, `bitAnd`, `bitOr`, `bitXor`, `lshift`,
 `rshift`, `bitNot`, `not`, `clamp`, `select`, `index`, `arraySet`,
-`toInt`, `toBool`, `toFloat`, `round`, `floor`, `ceil`.
+`toInt`, `toInt32`, `toBool`, `toFloat`, `round`, `floor`, `ceil`.
 Alternate spellings—including `paramExpr`, `triggerParamExpr`, `trigger`,
 `array`/`arrayLiteral` object forms, `sampleClock`/`sample_clock`,
 `array_set`, and `sessionSlot`/`sessionArraySlot`—are retired and rejected.
-Transcendentals (`sin`, `cos`, `tanh`, `exp`, `log`, `pow`) are
-`Tropical.Stdlib` builder programs
-(`lean/Tropical/Stdlib.lean`, booted directly by the engine);
-instantiate one and reference its output via `ref`.
+There is no transcendental op. `Sin` and `Tanh` are `Tropical.Stdlib`
+builder programs (`stdlibBuilders` in `lean/Tropical/EmitArrow/Stdlib.lean`,
+booted directly by the engine); instantiate one and reference its output
+via `ref`. There is no `cos`, `exp`, `log` or `pow`.
 
 Arity is exact: binary ops require exactly 2 `args`, unary exactly 1,
 ternary exactly 3. A wrong count is refused at the tool boundary with
@@ -108,16 +109,28 @@ ternary exactly 3. A wrong count is refused at the tool boundary with
 
 ### Common program types and their I/O
 
-See `Tropical.Stdlib` (`lean/Tropical/Stdlib.lean`) for the full
-catalogue of builder programs. The most-used handful:
+`stdlibBuilders` in `lean/Tropical/EmitArrow/Stdlib.lean` is the full
+catalogue: 20 builder programs, plus the type families
+(`PeriodicCatmullRom<K>`, `PeriodicBSpline<K>`, `SplineOscCatmullRom<K>`,
+`SplineOscBSpline<K>`; `design/type-family.md`). `list_programs` prints
+them with their ports and defaults. Ports are `float` unless marked; `clk`
+is the Q48.16 clock word (int) and defaults to τ (`{"op": "clock"}`),
+except on `ClockPhasor`, where it defaults to 0: wire it.
 
-| Type           | Inputs                                        | Outputs                  |
-|----------------|-----------------------------------------------|--------------------------|
-| `Sin / Cos / Tanh / Exp / Log` | `x`                                | `out`                    |
-| `Pow`          | `x`, `y`                                      | `out`                    |
-| `SinOsc`       | `freq`                                        | `sine`                   |
-| `Clock`        | `freq`, `ratios_in: float[N]`                 | `output`, `ratios_out`   |
-| `VCA`          | `audio`, `cv`                                 | `out`                    |
-| `OnePole`      | `input`, `g`                                  | `out`                    |
-| `LadderFilter` | `input`, `cutoff`, `resonance`, `drive`       | `lp`, `bp`, `hp`, `notch`|
-| `SoftClip`     | `input`, `drive`                              | `out`                    |
+| Type | Inputs | Outputs |
+|---|---|---|
+| `Sin`, `Tanh` | `x` | `out` |
+| `ClockPhasor` | `clk`, `freq`, `offset` | `phase` (in `[0, 1]`) |
+| `FixedSinOsc` | `freq`, `clk`, `phase` | `sine` |
+| `MorphOsc` | `freq`, `morph`, `clk`, `phase` | `out` |
+| `VCA` | `audio`, `cv` | `out` |
+| `SoftClip` | `input`, `drive` | `out` |
+| `ScrubClock` | `tau_base`, `velocity` | `clk` (int) |
+| `PeriodicCatmullRom8`, `PeriodicBSpline8` | `phase` (int, Q0.32), `c0` … `c7` | `out` |
+| `PhaseClip` | `phase` (int, Q0.32), `width` | `phase` (int), `gate` |
+| `ModalVoice` | `clk`, `f0` | `out` |
+| `ReverseReverb` | `clk`, `f0`, `spacing`, `decay`, `amount` | `out` |
+| `ThroughZeroFlanger` | `clk`, `f0`, `depth`, `rate` | `out` |
+
+The rest: `FixedSin`, `FlangeSin`, `PluckedMorphOsc`, `ReversibleComb`,
+`FixedSinOscQ15`, `SinOscQ15`.

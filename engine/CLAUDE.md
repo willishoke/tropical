@@ -11,10 +11,16 @@ c_api/     tropical_c.h/.cpp      stable opaque-handle API
            tropical_socket.*      native control/data socket
 runtime/   FlatRuntime.*          metadata load, staged init, atomic publish
            NumericProgramParser.hpp
+           EpochTileQueue.hpp     live Metal's prepared, epoch-tagged tiles
+           ClockFormat.hpp        the Q48.16 clock rail (mirrors Ir/ClockFormat.lean)
+           PortFormat.hpp         a port's element type and fixed-point format
 jit/       OrcJitEngine.*         textual LLVM → ORC
 toolchain/ WasmEmit.*, tropical_wasm.h  LLVM → wasm32 (libtropical_wasm, build-time only)
 metal/     MetalKernel.*          MSL compilation and block dispatch
+           MetalRenderWorker.*    the off-callback worker that renders tiles
+           msl_check.mm           dev tool: compile MSL from stdin with the runtime compiler
 dac/       TropicalDAC.hpp        RtAudio device boundary
+ControlParam.hpp                  the older standalone ControlParam binding
 tests/                              current ABI and schema-boundary CTests
 ```
 
@@ -40,8 +46,11 @@ tropical_runtime_load
 ```
 
 The kernel's inputs are `tau` (the Q48.16 clock of each frame, shape
-`[frames]`) and one `f64` cell per `param:` slot in port order; its one
-output is `[frames, channels]`, frame-major. Everything else — the module
+`[frames]`) and one cell per `param:` slot in port order, read at the
+port's type (`f64`, `f32` in a `--float f32` artifact, or the `i32`/`i64`
+word of a typed param); its one output is `[frames, channels]`,
+frame-major (`f64`, `f32` at `--float f32`, or `i32` for an `int32`
+program output). Everything else — the module
 slot vector, the arrays, the SSA scratch, the stage-0 prologue — lives inside
 the function; `frames` is a literal in the IR and must equal the runtime's
 buffer length. The C++ plan instruction structs and parser are not a code
@@ -73,9 +82,13 @@ runtime:
 - `publish_state` carries only `sample_index`;
 - there is no by-name register, array, or slot migration.
 
-The session/control layer keeps current parameter values and supplies them
-through fresh plan defaults and live slot writes. That is not kernel state
-transfer.
+The parameter vector does carry state between writes: a write under the
+plan's discipline may move companion slots (an anchored `#phase`, a
+glide's ends and start, a clock base; `design/host-param-dispatch.md`).
+A fresh load seeds every slot, companions included, from the new plan's
+defaults: the session supplies raw params at their last value, and the
+companions reseed (an anchored `#phase` to 0). Continuity across a
+structural edit is currently unsupported.
 
 Stage-0 work is currying, not state: on the JIT the coefficient plan is the
 kernel's own prologue, recomputed each call from the params. On Metal the
@@ -155,8 +168,12 @@ Kernel ABI (`design/typed-kernel.md`):
 `tau` holds `frames` Q48.16 clock values, and the kernel evaluates its closed
 form at each one as given — a fractional coordinate is a fractional instant,
 nothing truncates to a sample index (the plan's `tau` source is `tau[s]`
-itself). Each `in_j` is one `double`; `out` is `frames × channels` doubles,
-frame-major. Lean emission defines the semantics. Do not resurrect C++
+itself). Each `in_j` points at one 8-byte cell read at its port's element
+type: a `double` (`float` in a `--float f32` artifact), or the `i32`/`i64`
+word of a typed param (`slot_types`, `runtime/PortFormat.hpp`). `out` is
+`frames × channels` elements, frame-major: `double`, `float` at `--float
+f32`, or `i32` when the channels carry an `int32` program output, which
+the runtime widens into its f64 output buffer. Lean emission defines the semantics. Do not resurrect C++
 instruction codegen.
 
 Benchmark/qualification runs may set `TROPICAL_KERNEL_CACHE_ROOT` to move the
@@ -228,7 +245,7 @@ packed `buffer(3)` binding.
 The JIT always loads alongside Metal for scopes and reference rendering. Tests:
 
 - `tests/web/metal_vs_jit.test.ts`;
-- `engine/tests/test_metal_kernel.cpp`;
+- `engine/tests/test_metal_kernel.cpp`, `engine/tests/test_metal_render_worker.cpp`;
 - MSL and coefficient-column gates in `tropicaltest`.
 
 `MetalKernel` is ObjC++ behind a pure-C++ header. Its sole execution primitive,
@@ -297,12 +314,14 @@ worker stage timestamps, activation-latency statistics, and worker CPU/wall
 time. The retired pipeline-depth controls and diagnostic are absent.
 
 See [`benchmarks/metal_live/findings.md`](../benchmarks/metal_live/findings.md)
-for current qualification measurements.
+for the dated qualification measurements.
 
 ## Audio output (`dac/TropicalDAC.hpp`)
 
 `TropicalDACImpl<AudioSource>` is the RtAudio device driver. The callback
-copies mono output to every device channel and:
+maps plan channel `c` to device channel `c` (a mono plan upmixes to every
+channel; surplus device channels are silent; a plan wider than the device
+is refused at startup and plays silence if swapped in) and:
 
 - tracks timing stats
   (avg/max callback ms, underrun/overrun counts), and increments a fixed

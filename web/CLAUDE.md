@@ -114,11 +114,13 @@ enables it; needs `brew install lld`).
 
 ## Player, not instrument
 
-The demo plays precompiled patches: **no live recompile, no state-transfer
-hot-swap, no SharedArrayBuffer params.** Those belong to the native
-instrument (Electron + the ORC JIT), where topology edits trigger
-recompile→hot-swap. A smoothstep fade (`beginFadeIn`/`beginFadeOut`) is the
-only envelope, to avoid start/stop clicks.
+The demo plays precompiled patches: **no live recompile, no SharedArrayBuffer
+params.** Recompiling on a topology edit is a native authoring operation
+(MCP tools, Reversible, the Electron playground); even there the swap
+carries only the sample index and every slot reseeds from the new plan, so
+continuity across a structural edit is currently unsupported. A smoothstep
+fade (`beginFadeIn`/`beginFadeOut`) is the only envelope, to avoid
+start/stop clicks.
 
 **Knobs.** A patch's `manifest.json` entry may list `knobs` — each a
 `param:` slot (named without the prefix) with a slider range. The page shows
@@ -228,7 +230,8 @@ word for a frame `x` and refuses one that is not a multiple of 2⁻¹⁶ below
 
 ## Render-ahead and underrun concealment
 
-The kernel is a pure function of τ, so nothing forces it to run just in time
+The kernel is a pure function of τ under its current params (companions
+included), so nothing forces it to run just in time
 on the audio thread. A dedicated Worker (`worker/renderer.ts`) owns it and
 keeps `lookaheadMs` (250) of output queued ahead of the worklet's playhead;
 the worklet only copies chunks out, one render quantum at a time. The host
@@ -457,16 +460,18 @@ whose channel or param the kernel does not have.
   none while a load is pending (so an old kernel is never drawn under a new
   patch); a failed load drops the new patch's displays, and each display
   list is a generation, so a curve still in flight from the previous list
-  is dropped by the host. Two curves at 30 rounds a second are about 0.7× real time of
-  kernel work, so their share of a core is 0.7× the patch's render cost
-  (see the per-chunk cost table in `render_ahead.test.ts`, which also times
-  one curve): negligible for the spline patches. It is not counted in
-  `controlBudget`: the spline patches' curves cost about 40 µs each (about
-  0.3% of a core for two at 30 rounds a second); `spline-mod`'s three cost
-  50–60 µs each here and 61–115 µs on CI, plus its wave's reference curve
-  (`base`), a fourth, so about 0.7–1.4% of a core at 30 rounds a second; a patch as heavy as
-  `spectral-filter-fm` (about 560 µs a
-  curve) declares no display.
+  is dropped by the host. Two curves at 30 rounds a second evaluate about
+  0.7× real time of kernel frames; the per-chunk cost table in
+  `render_ahead.test.ts` also times one curve, and a spline patch's curve
+  costs two to four times its 512-frame render chunk (`spline-voice`:
+  about 120 µs against 30): still negligible. It is not counted in
+  `controlBudget`. Measured 2026-12-02 at b191004, after the spline
+  patches' glides (#275, #276), on Apple Silicon: `spline-tremolo`'s
+  curves cost about 45 µs each and `spline-voice`'s 110–130 µs (0.3% and
+  0.7% of a core for two at 30 rounds a second); `spline-mod`'s three cost 70–80 µs each, plus its
+  wave's reference curve (`base`), a fourth, so about 0.9% of a core at 30
+  rounds a second; a patch as heavy as `spectral-filter-fm` (about 555 µs
+  a curve) declares no display.
 
 ## Known issues
 
