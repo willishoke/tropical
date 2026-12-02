@@ -7,8 +7,12 @@ reverbs, and the wiring between them) into one function of time:
 f(τ, params) → sample
 ```
 
-τ is a time coordinate. `params` are the current knob settings. Nothing else
-goes in: no previous samples, no buffers, no internal state.
+τ is a time coordinate. `params` is a short list of numbers: the knob
+settings, plus a few the host maintains so that turning a knob doesn't make
+the sound jump (a phase offset for a retuned oscillator, a start time and
+value for a knob that glides). The kernel itself keeps nothing between
+samples: no previous samples, no buffers, no feedback. What state there is
+changes only when a knob is written, and it sits in the parameter list.
 
 ## The idea
 
@@ -32,11 +36,12 @@ kernel that can be evaluated at any τ, in any order.
   running kernel at the current moment, not by recording its output.
 - **Time is a control.** Scrubbing, reversing, or warping time just changes
   which τ you ask for. Played backward, you don't hear a recording of the
-  past; you hear the past recomputed under the knobs as they are now.
+  past; you hear it computed again from the parameters as they are now.
 - **Live edits without hidden state.** A recompiled patch picks up at the
-  current τ; there is no internal state to carry over. Knob writes declare a
-  discipline (raw, anchored, or glided) so that a retune or a change to a
-  shape doesn't jump.
+  current τ, because the kernel holds no state of its own to migrate. Knob
+  writes declare a discipline (raw, anchored, or glided) that says how the
+  host updates the parameter list so a retune or a change of shape doesn't
+  jump.
 - **Any reader, any rate.** An audio callback, a scope, a video frame, or a
   control-rate process all evaluate the same function at their own times.
 - **One plan, three backends.** The same compiled plan becomes native code
