@@ -55,9 +55,10 @@ kernel that can be evaluated at any τ, in any order.
 ## What it costs
 
 Computing phase from an absolute coordinate is more work than adding to an
-accumulator. Against Faust on a bank of sine oscillators, tropical is about
-3× slower than Faust's usual wavetable-and-accumulator code at 512 voices and
-about 6× slower at 2048; with the sine held equal, closed form beats the
+accumulator. Against Faust on a bank of sine oscillators (256 to 1024
+voices), tropical is about 2.4× slower than Faust's usual wavetable-and-accumulator
+code, and level with Faust computing the same closed form with libm's sine.
+Inside Faust, with the sine held equal, the closed form beats the
 accumulator by about 20%
 ([findings](benchmarks/faust_comparison/findings.md)).
 
