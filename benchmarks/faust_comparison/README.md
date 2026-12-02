@@ -20,9 +20,9 @@ benchmarks/faust_comparison/run.sh \
 
 Flags: `--precision double|single` (double matches tropical's f64 JIT; Faust
 users often ship float, which vectorises better), `--counts`, `--buffer`,
-`--blocks`, `--warmup`, `--settle-seconds`, `--faust-timeout` (Faust aborts
-its own compile after `-t` seconds, default 120, which a 2048-term expression
-exceeds), `--skip-tropical`.
+`--blocks`, `--warmup`, `--settle-seconds`, `--faust-timeout` (passed as
+Faust's `-t`; default 1800, because Faust's own default of 120 s aborts a
+2048-term expression), `--skip-tropical`.
 
 ## Method
 
@@ -39,7 +39,8 @@ variants at a given voice count.
 
 ## Caveat that governs the whole table
 
-tropical's `FixedSin` is a fixed-point Q31 polynomial; Faust's `os.osc`
+tropical's `FixedSin` is a fixed-point polynomial on a Q2.30 datapath (the
+probe output below labels it Q31); Faust's `os.osc`
 compiles to a **truncated** lookup in a 65536-entry table — one load, no
 interpolation (read the emitted `compute`: the index is
 `int(65536.0 * phase)`, clamped). The two sit in different accuracy classes:

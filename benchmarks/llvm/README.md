@@ -6,7 +6,13 @@ top-level `.md` file is a focused experiment or recorded result.
 
 ## Index
 
-### Completed
+### Historical
+
+All three experiments date from 2026-05 and served the active-set
+(alive-gated) runtime and the separate-module, incremental-relink
+direction around it.
+The active-set runtime was removed on 2026-05-20 (`0bf73ef`,
+`d1cca29`); there is no per-instance runtime gating on main.
 
 - **`active_set_spike/`** — recorded findings from the spike that
   preceded the active-set runtime (PR #146). Verifies that
@@ -20,7 +26,8 @@ top-level `.md` file is a focused experiment or recorded result.
 
 - **`compile_time/`** — LTO vs no-LTO compile-time scaling for
   monolithic (one TU) vs separate-modules (N TUs) layouts at
-  N ∈ {16, 64, 256, 512, 1024, 2048, 4096} stateful kernels. Code-golf
+  N ∈ {16, 64, 256, 512, 1024, 2048, 4096} synthetic C kernels (a
+  one-pole recurrence each, not tropical plans). Code-golf
   generator (`gen.py`) emits the C; `bench.py` sweeps and records to
   `data/results.csv`. 15-second hard timeout per compile.
 
@@ -32,8 +39,6 @@ top-level `.md` file is a focused experiment or recorded result.
   architecture (one LLVM function, N nested basic blocks) maps onto
   the monolithic row — the right choice for compile-time scaling.
   See `compile_time/README.md`.
-
-### In progress
 
 - **`inlining_across_modules/`** — investigates whether the
   active-set findings extend to separately-compiled LLVM modules.
@@ -48,16 +53,15 @@ top-level `.md` file is a focused experiment or recorded result.
   **LTO dissolves the module boundary** (monolithic and separate-
   modules variants run at identical speed with LTO). Without LTO,
   separate modules pay a ~2.2× cost. See `inlining_across_modules/
-  README.md` for the writeup. Variants pending: separate static
-  functions (variant 2), external `.so` via dlopen (variant 5),
-  LadderFilter-pattern tree, Phaser16-scale tree, conditional-alive
-  testing.
+  README.md` for the writeup. Stopped after 2026-05-14; never run:
+  separate static functions (variant 2), external `.so` via dlopen
+  (variant 5), LadderFilter-pattern tree, Phaser16-scale tree.
 
 ## Conventions
 
 - Each experiment is either a single `.md` (for small/contained
-  experiments) or a subdirectory containing `findings.md` plus
-  source artifacts.
+  experiments) or a subdirectory containing `findings.md` or
+  `README.md` plus source artifacts.
 - Source C files are checked in alongside the findings so the spike
   is reproducible.
 - IR dumps are checked in under `ir-dumps/` (or similar) when they're

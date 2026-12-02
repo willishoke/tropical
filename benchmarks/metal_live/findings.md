@@ -541,7 +541,7 @@ the final long row exposed a re-prime deadline miss. B=128/D=3 and B=512/D=3
 are outside the release-qualified envelope on the canonical M1 Pro; B=256 is
 untested.
 
-## Pending
+## Pending (as of 2026-07-28, for the callback-owned pipeline above)
 
 - Redesign or otherwise bound clock-jump/hot-swap re-prime work before another
   B=512/D=3 qualification proposal. The failed final row does not authorize a

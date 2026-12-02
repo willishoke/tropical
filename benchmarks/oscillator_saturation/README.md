@@ -89,27 +89,33 @@ backend under test. `process_ns` is a single
   `../gpu_time_partition/findings.md` measured at a flat ~200–330 µs.
 
 Because Metal's number is synchronous, it is a **throughput** measure, which is
-what saturation means. It is not the cost an audio callback pays: with the
-worker pipelined, the callback only copies from a ready tile.
-`gpu_time_partition` measured that critical path at ~4–6 µs. A Metal
+what saturation means. It is not the cost an audio callback pays: the epoch
+render worker submits and waits for Metal, and the callback only copies from a
+ready tile. `../metal_live` measured that callback at an exact maximum of
+0.022 ms over 51,681 callbacks (2026-07-30, `8d92a64`). A Metal
 saturation figure here therefore says "the GPU can sustain this block rate",
 not "the callback costs this much".
 
-## Metal is measured at one tile width, and that matters
+## Metal dispatch width, and why it matters
 
-Every Metal number in the committed row uses the default
-`TROPICAL_METAL_RENDER_TILE_FRAMES=512`. At that width the dispatch is a single
-threadgroup and therefore a single GPU core, so the row compares a whole CPU
-core against ~1/16 of the GPU. Widening the tile changes the verdict by more
-than 4x. When sweeping Metal, sweep the tile too:
+Every Metal number in the committed row (2026-08-29) uses the default
+`TROPICAL_METAL_RENDER_TILE_FRAMES=512`. At that width the dispatch was a
+single threadgroup and therefore a single GPU core, so the row compares a whole
+CPU core against ~1/16 of the GPU. Widening the tile then changed the verdict by
+more than 4x; [`findings.md`](findings.md) has the measurement.
 
-```sh
-TROPICAL_METAL_RENDER_TILE_FRAMES=2048 \
-  benchmarks/oscillator_saturation/run.sh --backend metal --counts 512
-```
-
-See [`findings.md`](findings.md) for the occupancy measurement and the
-one-line `MetalKernel.mm` change it points at.
+That tile sweep predates the typed static-shape kernel (`dc13ab6`,
+2026-10-28), which changed what widening the tile does. The kernel's frame count is
+now static (the `--buffer` it was emitted for), a render tile must be a
+multiple of it, and `engine/metal/MetalKernel.mm` splits a tile into
+`tile / frames` dispatches of `frames` threads each, in one compute encoder;
+a non-cooperative kernel such as this one gets a threadgroup of
+`min(maxTotalThreadsPerThreadgroup, frames)`. Widening
+`TROPICAL_METAL_RENDER_TILE_FRAMES` adds dispatches; it does not widen one.
+Whether a wider tile still helps is unmeasured. To test occupancy now, emit at
+a larger `--buffer` (which also moves the deadline) or cap
+`threadsPerThreadgroup` in `MetalKernel.mm`, the change `findings.md` points
+at.
 
 ## Measurement hygiene
 

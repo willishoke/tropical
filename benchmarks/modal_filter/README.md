@@ -9,11 +9,13 @@ M-partial modal source, each through a 2-pole resonant lowpass.
 
 ```sh
 make build && make lean
-brew install faust
-benchmarks/modal_filter/run.py            # everything
-benchmarks/modal_filter/run.py cost       # metrics 1+2 only
-benchmarks/modal_filter/run.py sweep      # metric 3 only
+brew install faust                    # run.py calls /opt/homebrew/bin/faust
+python3 benchmarks/modal_filter/run.py
 ```
+
+`run.py` takes no arguments. One run prints metrics 1+2 (P ∈ {1, 8} ×
+M ∈ {16, 64}, both systems), then metric 3 (M = 64 at sweep rates 0, 2 and
+20 Hz), and writes all rows to `data/<UTC timestamp>.jsonl`.
 
 ## Method
 

@@ -1,4 +1,16 @@
-# Current performance baseline findings
+# Performance baseline findings, 2026-07-28 (`b0c89b9`)
+
+Status: Historical (2026-07-28). The one qualifying row was recorded at
+`b0c89b9` and has not been re-run. Since then: callback-owned/synchronous Metal
+dispatch was retired for the epoch render worker (`7094bbe`, 2026-07-29);
+the JIT codegen default became `CodeGenOptLevel::None` (`943bf32`,
+2026-09-02); lane-parallel banks went to Metal and modal composition to
+coefficient time (`e5dccd4`, 2026-09-09); the absolute-time tile kernel
+was deleted and the typed static-shape kernel landed (`78430f9`, `dc13ab6`,
+2026-10-28); the plan schema became `tropical_plan_7` (`6f66b06`); the clock
+rail became Q48.16 (`87127f5`, 2026-11-01). The walls and per-block times below
+are evidence for `b0c89b9`; re-run `run.sh --suite full --metal` before citing
+them. Not a description of current main.
 
 **Status:** Schema-3 exact fixed-renderer baseline complete. **S-06 staff decision:
 accept the measured baseline; no tiered preview or compile optimization now.**

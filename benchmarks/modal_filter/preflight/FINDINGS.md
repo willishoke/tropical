@@ -214,10 +214,10 @@ some other axis came out favourable it would launder the artifact.
 
 ```sh
 make build && make lean
-benchmarks/modal_filter/preflight/marginal.py 4,16,64   # the headline table
-benchmarks/modal_filter/preflight/robustness.py         # value-independence
-benchmarks/modal_filter/preflight/posto2.py             # post-O2 loop bodies
-benchmarks/modal_filter/preflight/loopsplit.py m16filter m64filter  # preheader split
+python3 benchmarks/modal_filter/preflight/marginal.py 4,16,64   # the headline table
+python3 benchmarks/modal_filter/preflight/robustness.py         # value-independence
+python3 benchmarks/modal_filter/preflight/posto2.py             # post-O2 loop bodies
+python3 benchmarks/modal_filter/preflight/loopsplit.py m16filter m64filter  # preheader split
 ```
 
 ## Resolution (2026-09-05): the composition is coefficient-time on the default path

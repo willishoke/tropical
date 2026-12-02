@@ -113,8 +113,8 @@ lone 1.5 ms stall exceeds one 1.33 ms deadline.
 - Indirect command buffers (pre-encode the identical command once) would shave the ~4 µs
   encode cost further, but pipelining already put the critical path well below any deadline
   — diminishing returns.
-- Every mode here serializes with an *idle* GPU (no display contention). A realtime audio
-  realtime audio thread shares the GPU with the compositor; robustness under contention
+- Every mode here serializes with an *idle* GPU (no display contention). A realtime
+  audio thread shares the GPU with the compositor; robustness under contention
   needs a reserved-GPU test (headless / Jetson) before any production claim.
 - This is a hand-written stand-in for the real kernel — it validates the *dispatch model*,
   not tropical's emitted IR. Lowering the actual arrow graph to Metal (or NVPTX via the
