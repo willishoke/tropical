@@ -128,8 +128,8 @@ the same lines.
 
 ## Not built
 
-- Families other than the periodic splines. Spectral and modal bank sizes
-  are candidates.
+- Families other than the spline families (the periodic splines and the
+  spline oscillators below). Spectral and modal bank sizes are candidates.
 - Playground nodes. Playground port tables are static per node kind
   (`Playground/VocabularyMetadata.lean`). A node kind with a size could
   resolve to a member the same way, if its port table were computed from
