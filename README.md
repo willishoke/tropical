@@ -70,9 +70,8 @@ the compiler is specific to audio.
 
 ## History
 
-Tropical began in 2021 as egress, a small C++ modular synth written in grad
-school, and sat untouched until early 2026. Since then it has been rebuilt
-several times: Python bindings over the C++ engine, then a TypeScript
+Tropical began in 2021 as egress, a small C++ audio synthesis engine
+written in grad school. Since then it has been rebuilt several times: Python bindings over the C++ engine, then a TypeScript
 compiler that took over most of what the C++ did, then a port to Lean, which
 landed around the same time per-sample state was removed from the language.
 Most of the work since has gone into modal synthesis in closed form, proofs
