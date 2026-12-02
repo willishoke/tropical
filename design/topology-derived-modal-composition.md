@@ -2,12 +2,14 @@
 
 Date: 2026-08-11 (America/Los_Angeles)
 
-Status: grounded architectural direction with the first two vertical slices in
-section 10 implemented on this branch. Lower coefficient atoms, the response /
-pole view, and predictive cost UX remain future work. This document does not supersede
+Status: architectural direction with a landing record. The first two vertical
+slices in section 10 landed in #233 (2026-08-12); "this branch" below means
+that PR, and sections 0 and 3 describe the code as of 2026-08-11. Lower
+coefficient atoms, the response / pole view, and predictive cost UX remain
+future work. This document does not supersede
 [`architecture.md`](architecture.md).
 
-## 0. Milestones landed on this branch
+## 0. Milestones landed in #233
 
 This branch is no longer document-only. It lands the first compiler vertical
 slice:
@@ -29,7 +31,10 @@ slice:
 - the qualifier proves one-, two-, and six-section retained size is linear,
   checks the independent rational render oracle and four live Phaser controls,
   exercises the Filter as a second producer, and retains the 22,688-byte
-  canonical product scratch row (22,320-byte baseline).
+  canonical product scratch row (22,320-byte baseline; both measured
+  2026-08-11, before #244 and #245 changed the coefficient layout, and not
+  pinned: the `modal-universe-history` gate checks only the 24,576-byte
+  cap).
 
 The second vertical slice promotes that topology into the authoring language:
 
@@ -141,6 +146,7 @@ plot. An expert may open one section and edit its pole and residue network.
 ## 3. Concrete observations on `main`
 
 The proposal builds beside the current paths rather than replacing the trunk.
+These are observations from before #233 landed.
 
 | Current fact | Concrete location | Consequence for this phase |
 |---|---|---|
@@ -152,18 +158,19 @@ The proposal builds beside the current paths rather than replacing the trunk.
 | The oriented algebra already supplies convolution, addition, scaling, blending, first-order all-pass tails, a generic section, and a compact Phaser decoration. | [`Modal.Oriented`](../lean/Tropical/EmitArrow/Modal/Oriented.lean) | These are the initial interpreter and oracle for a topology-derived kernel expression. |
 | A `Bank` carries future atoms, past atoms, and a point value at exactly zero. | `Oriented.Bank` | The identity/direct path must be represented separately. `Bank.atZero` is a function value at one point, not a Dirac impulse and cannot stand for feedthrough. |
 | `ModalMode` already carries live `Sig` expressions and a declared damping interval. | [`Modal.Residue`](../lean/Tropical/EmitArrow/Modal/Residue.lean) | Atomic pole nodes can remain current-universe and participate in admission without baking live controls. |
-| The executable trunk has no modal or Phaser opcode. It has ordinary scalar DAG nodes plus bounded `bankSum` and `routedSum` regions. | [`Ir.Nodes`](../lean/Tropical/Ir/Nodes.lean) | The first phase should eliminate the new modal algebra at the Modal-to-Sig seam and keep LLVM, WASM, MSL, and Plan 6 unchanged. |
+| The executable trunk has no modal or Phaser opcode. It has ordinary scalar DAG nodes plus bounded `bankSum` and `routedSum` regions. | [`Ir.Nodes`](../lean/Tropical/Ir/Nodes.lean) | The first phase should eliminate the new modal algebra at the Modal-to-Sig seam and keep LLVM, WASM, MSL, and the plan schema unchanged. |
 | The product vocabulary is closed in Lean and mirrored by a closed Swift `NodeKind`. | `portSpecs`/`buildNode` in [`Playground`](../lean/Tropical/Playground/) and [`NodeKind.swift`](../reversible/Sources/Reversible/NodeKind.swift) | Atomic nodes must first become registered kinds. Reusable user modules require dynamic descriptors rather than another growing Swift enum. |
-| Reversible's active file path is the flat v1 `PatchDocument`; the richer lossless `PatchDocumentV2` exists beside it but is not wired into app open/save. | [`PatchDocument.swift`](../reversible/Sources/Reversible/PatchDocument.swift) and [`PatchDocumentV2.swift`](../reversible/Sources/Reversible/PatchDocumentV2.swift) | V3 must migrate the format users actually save, rather than accidentally extending the inactive v2 experiment. |
+| Reversible's active file path is the flat v1 `PatchDocument`; the richer lossless `PatchDocumentV2` exists beside it but is not wired into app open/save. (Since #233 Reversible writes v3: `PatchDocument.currentVersion = 3`.) | [`PatchDocument.swift`](../reversible/Sources/Reversible/PatchDocument.swift) and [`PatchDocumentV2.swift`](../reversible/Sources/Reversible/PatchDocumentV2.swift) | V3 must migrate the format users actually save, rather than accidentally extending the inactive v2 experiment. |
 | Reversible and the engine now accept multiple ordered wires on ordinary `in` ports, while controls, addresses, and modulation ports remain exclusive. | `PortSpec.multi`, `buildNode` implicit fan-in, `PatchModel.connect`, and their gates | The needed visual composition gesture has landed. It should remain type-directed and implicit. |
 | Cycles are rejected in the Reversible model, v2 validation, `Patch.lowerAt`, session compilation, and direct program/export construction. | [`PatchModel.swift`](../reversible/Sources/Reversible/PatchModel.swift), [`PatchDocumentV2.swift`](../reversible/Sources/Reversible/PatchDocumentV2.swift), and [`Ir.Cycles`](../lean/Tropical/Ir/Cycles.lean) | A filter-design loop must be a separate scoped source form with a total elaboration, not a normal patch edge. |
 | `tropical_program_2` is a patch bay over registered types and rejects `programDecl`. | [`Engine.ProgramIO.Ingest`](../lean/Tropical/Engine/ProgramIO/Ingest.lean) | Hierarchical Reversible definitions must not silently revive the retired general wire program language. They should expand hygienically to served atomic graph nodes before the current patch lowering. |
 
 ### 3.1 The current performance boundary is already narrow
 
-The canonical `Reson(6) -> Room(32) -> Room(32)` baseline publishes 22,320 of
+The canonical `Reson(6) -> Room(32) -> Room(32)` baseline published 22,320 of
 the allowed 24,576 bytes of Metal threadgroup scratch. The Phaser product
-publishes 22,688 bytes. The qualifier reports:
+published 22,688 bytes. The qualifier reported (2026-08-11; not re-measured
+since #244 and #245):
 
 | Shape | Non-coefficient arrays | Largest routed image | Total scratch |
 |---|---:|---:|---:|
@@ -217,8 +224,10 @@ error rather than a request for a clever conversion.
 
 ### 5.1 Linear kernel algebra
 
-Introduce a compiler-private, hash-consed `ModalKernelExpr` with an explicit
-distributional direct path:
+Introduce a compiler-private `ModalKernelExpr` with an explicit
+distributional direct path. It landed as a plain inductive tree
+(`EmitArrow/Modal/Kernel.lean`); sharing comes from its `Sig` leaves, which
+are handles into the builder arena.
 
 ```text
 KernelExpr K ::=
@@ -227,6 +236,7 @@ KernelExpr K ::=
   | scale(control, K)
   | parallel([K])          -- authored order
   | cascade([K])           -- authored order
+  | blend(mix, K, K)       -- dry/wet
 ```
 
 Its denotation is a current-universe kernel `d delta + h(t)`, where `delta` is
@@ -312,8 +322,9 @@ A terminal interpreter chooses among existing and future carriers:
    structural contract rather than the effect name.
 3. A source, two compatible rooms, and such a factor may use the current
    `FactoredTwoRoomPhaserTerminal`, likewise selected from normalized structure.
-4. Unsupported orientation, coincidence, bloom, or repeated-room crossings
-   retain named refusals until an admitted carrier exists.
+4. Unsupported orientation, coincidence, or bloom crossings retain named
+   refusals until an admitted carrier exists. Repeated rooms have one: the
+   block terminal (#245, [`block-carrier.md`](block-carrier.md)).
 5. A later structured or lifted realization may interpret the same expression
    without changing the authoring graph.
 
@@ -478,7 +489,10 @@ second compiler language. It may add:
 - a switch between compact module, section graph, and coefficient graph.
 
 Edits in any view update the same stable node ids. Returning to the main patch
-does not synthesize a different hidden definition.
+does not synthesize a different hidden definition. A topology edit (reorder,
+add or remove a section) is a structural edit: it recompiles, and continuity
+across it is currently unsupported, so it is an authoring operation, not a
+performance gesture.
 
 The sequence editor can follow the same document/view principle later, but it
 is not part of this landing. There is not yet a shared event/lane authoring IR
@@ -522,9 +536,8 @@ existing `filterPair`, and refuse:
   and
 - general recursive audio feedback.
 
-A sparse state-space or matrix-exponential carrier, such as the candidate in
-[`lifted-modal-totality-spike.md`](lifted-modal-totality-spike.md), may
-eventually avoid live polynomial root finding. It is not a prerequisite for
+A sparse state-space or matrix-exponential carrier may eventually avoid live
+polynomial root finding. It is not a prerequisite for
 the feed-forward topology phase and must earn its own JIT/Metal cost witness.
 
 ## 10. Landing plan
@@ -544,7 +557,10 @@ Deliverables:
 
 - the `identity`, `proper`, `scale`, `parallel`, and `cascade` denotations;
 - explicit separation of Dirac feedthrough from `Bank.atZero`;
-- authored-order laws and whole-universe control freezing;
+- authored-order laws and whole-universe control freezing (the frozen
+  parameter vector includes write-discipline companions,
+  [`static-routed-reduction-backend.md`](static-routed-reduction-backend.md)
+  §4.2);
 - a generic interpreter into `Oriented.Bank` for bounded oracle cases;
 - a factor-preserving six-all-pass prototype whose expression size grows
   linearly with section count; and
@@ -565,7 +581,8 @@ Deliverables:
   `KernelExpr` structure;
 - retain generic `Bank` lowering as the f64 reference;
 - add a pre-emission cost witness; and
-- keep emitted Plan 6, LLVM, WASM, and MSL vocabularies unchanged.
+- keep the emitted plan schema and the LLVM, WASM, and MSL vocabularies
+  unchanged.
 
 No `.phaser` modal stage remains. Existing specialized terminal implementation
 names remain internal carrier names, but their selection reads generic
@@ -690,7 +707,7 @@ The phase is complete only when all of the following are true.
 ### Performance qualification
 
 - The canonical `6 -> 32 -> six sections -> 32` plan publishes no more than
-  the current 22,688 bytes of Metal scratch, subject to an explicitly reviewed
+  the 22,688 bytes of Metal scratch measured at landing, subject to an explicitly reviewed
   baseline change rather than tolerance creep.
 - Largest routed image, coefficient columns, array slots, MSL size, first load,
   and warmed block percentiles are reported beside the current Phaser row.
@@ -762,7 +779,7 @@ feed-forward phase.
 
 ## 14. Non-goals for this phase
 
-- arbitrary cycles in `PatchGraph`, `ResolvedProgram`, `ENode`, or Plan 6;
+- arbitrary cycles in `PatchGraph`, `ResolvedProgram`, `ENode`, or the plan;
 - a delay/register/state primitive;
 - signal-to-modal conversion;
 - nonlinear feedback or arbitrary external-signal recursive filtering;
