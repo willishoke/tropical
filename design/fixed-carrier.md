@@ -1,9 +1,9 @@
 # The fixed-point carrier (scope A) — Q-format ledger
 
 Status: Phase A (modal island on the integer clock) + Phase B1 (the fixed-point
-datapath sine) landed on `fixed-carrier`. This file is the numeric contract:
+datapath sine) landed in 394ba41 (2026-07-07). This file is the numeric contract:
 formats, rounding, coefficients, and the typing trap. The Metal consequence is
-recorded in `metal-emitter-evaluation.md`.
+recorded in `archive/metal-emitter-evaluation.md`.
 
 ## Why
 
@@ -14,7 +14,7 @@ Two independent motivations converged:
    and lost it *differently* under warped (fractional) clocks, breaking
    time-translation exactness (the `modal-longtau` gate fails 824/1024 on the
    old body). The phase now reduces on ℤ/2³² (`relClockQ` + `modePhaseW` in
-   `EmitArrow.lean`); precision is τ-independent.
+   `EmitArrow/Modal/Residue.lean`); precision is τ-independent.
 2. **Metal.** Apple GPUs are f32-native; a float-datapath kernel can never be
    bit-exact across CPU/GPU. An i64 datapath whose multiplies are
    32×32→64-decomposable CAN be. `FixedSin` is that datapath for the sine.
@@ -110,8 +110,10 @@ forced int by their head ops.
 - `fixedsin-longtau` — fixed osc at τ+2³⁰+12345 samples ≡ origin osc shifted
   by `(inc·K) mod 2³²`, byte-exact (the modular identity the float carrier
   never had).
-- `corpus-gate/FixedSin` — `stdlib/FixedSin.md` and `fixedSinCycSig` emit
-  byte-identical plans (lockstep proof).
+- `stdlib-goldens` — `FixedSin`'s plan wire and ports match their frozen
+  hash, `tests/golden/stdlib/FixedSin.hash`. (The original lockstep gate,
+  `corpus-gate/FixedSin` against `stdlib/FixedSin.md`, went with the `.md`
+  corpus in f611e3e.)
 
 ## Float residue (deliberate)
 
@@ -124,10 +126,12 @@ Stays float, with reasons:
   — inaudible, documented at `modePhaseW`).
 - **DAC scale** — one `toFloat`/divide at the boundary (`fixedOutQ`).
 
-## Remaining (B2/B3, deferred if the day runs out)
+## B2 and B3 (built since)
 
-- B2: `FixedSinOsc`/`MorphOsc` voices atop `FixedSin` (re-freeze voice
-  goldens; ear check).
-- B3: modal bank datapath in Q2.30 (env landed once per mode via
-  `toIntE(env·2³⁰)`, integer mode sums ⇒ associative), per-law carrier table
-  at the law block.
+- B2: `FixedSinOsc` and `MorphOsc` are stdlib types atop `FixedSin`
+  (`EmitArrow/Stdlib.lean`), as are the 32-bit `FixedSinOscQ15` and
+  `SinOscQ15`.
+- B3: the modal bank renders on the fixed i64 lane, landed at a per-bank
+  exponent `k ∈ [0, 28]` (`bankLandExp` in `EmitArrow/Modal/Residue.lean`)
+  rather than a fixed Q2.30; the block carrier's paired and triple
+  families land the same way (`block-carrier.md`).

@@ -1,10 +1,10 @@
 # The block carrier — repeated rooms without collecting
 
-Status: Phases 1–6 landed 2026-09-13, rebased onto `main` after #244 and
-integrated with the settle discipline 2026-09-16 (`feat/block-carrier`).
-Every plain modal spine lowers through the block terminal, any direction,
-except the three exact cost schedules that keep their topologies; every family
-renders on the fixed i64 lane; the coefficient plane is stage-0. Cockpit
+Status: landed in #245 (2026-09-17), after #244, with the settle
+discipline. Every plain modal spine lowers through the block terminal, any
+direction, except the two exact cost schedules that keep their
+topologies; every family renders on the fixed i64 lane; the coefficient
+plane is stage-0. Cockpit
 scripts: `demos/block_carrier_leibniz.py` (the coefficient algebra in f64 vs a
 60-digit reference), `demos/block_carrier_body.py` (the size-3 body),
 `demos/block_carrier_exp.py` / `dd_union_law.py` (the research experiments).
@@ -88,9 +88,9 @@ cluster tolerance.
 
 ## Admission and refusal
 
-`resolvePlainStages` keeps three exact cost schedules for their topologies —
-the time-staged phaser (`stagedPhaserTerminal?`), the fused two-room product
-(`factoredTwoRoomTerminal?`) and the fused two-room-with-phaser product — and
+`resolvePlainStages` keeps two exact cost schedules for their topologies —
+the fused two-room product (`factoredTwoRoomTerminal?`) and the fused
+two-room-with-phaser product (`factoredTwoRoomPhaserTerminal?`) — and
 sends every other plain spine to `resolveBlockSpine`: rooms (any direction,
 live or reversed; sway) and linear kernels are retained factors, decomposed
 once at the spine's end. A gauge is nonlinear in the whole bank, so it splits

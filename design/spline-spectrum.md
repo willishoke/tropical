@@ -66,8 +66,8 @@ partials (`count = 0`) still plays it, as a live count of 0 does.
 
 ## Stage 0
 
-When the controls are `param:` slots, the DFT depends only on slots, so it
-is stage 0. Nothing blocks it. In the emitted port kernel of the live gate's
+When the controls are raw `param:` slots, the DFT depends only on slots,
+so it is stage 0. Nothing blocks it. In the emitted port kernel of the live gate's
 patch (`TROPICAL_STAGE0_DUMP`), the DFT and the packs of both K-entry `C`
 tables run once per kernel call, in the prologue before the frame loop.
 They do not run per sample. The 256-entry `φ̂` column is literal data
@@ -83,7 +83,7 @@ With `T = min(⌊Nyquist/f0⌋, count)` partials evaluated per sample:
 
 | | cost |
 |---|---|
-| time-domain cubic | per call: the `K + 3`-entry table pack (slot controls); per sample: 4 reads, ~12 multiply-adds, 1 divide, independent of pitch (`design/spline.md`) |
+| time-domain cubic | per call: the `K + 3`-entry table pack (raw slot controls; per sample when a control is glided or wired from a signal); per sample: 4 reads, ~12 multiply-adds, 1 divide, independent of pitch (`design/spline.md`) |
 | band-limited | per call: the DFT, `(K/2 + 1)·K` multiply-adds for each of Re and Im, minus exact zeros and ±1 entries; per sample: the `count`-entry literal column pack (above) and the family's invariants; then per partial: 3 table reads, 1 `mod K` (a mask when K is a power of two), 2 multiplies for the weight, one fixed-point sine **and** one cosine, 2 multiplies + 1 add for the projection, the Nyquist edge (~5 ops) |
 
 A harmonic family with real weights and no envelope needs one sine per
@@ -92,8 +92,9 @@ twice a harmonic family's per-partial work. At 110 Hz and 48 kHz, `T = 218`.
 Under an envelope the projection already needs both sine and cosine, so the
 complex weight adds only one complex multiply per partial.
 
-When the controls are wired from a time-varying signal, the DFT and the
-`2K` table stores run per sample instead.
+When the controls are wired from a time-varying signal, or glided (a glide
+is a ramp of τ, `design/host-param-dispatch.md`), the DFT and the `2K`
+table stores run per sample instead.
 
 ## How much a cubic aliases
 
@@ -180,12 +181,12 @@ window, and the measured energy agrees with the closed form to 0.1 dB.
   by a phase-modulated or swept clock within one call is the time-domain
   realization's job.
 - **Odd kernels and non-uniform knots.** These are refused or out of scope.
-- **A stdlib type.** The band-limited spline is a `--fixtures` program
-  (`SplineSpectrumCatmullRom8`, `SplineSpectrumBSpline8`; inputs `f0`,
-  `c0 … c7`, `clk`; 256 partials). No partial family is registered in the
-  stdlib yet. A registered band-limited spline would be a type family
-  (`Tropical/Family.lean`) like `PeriodicCatmullRom<K>`, sized by K and by its
-  partial capacity.
+- **A bank-only stdlib type.** The band-limited spline alone is a
+  `--fixtures` program (`SplineSpectrumCatmullRom8`, `SplineSpectrumBSpline8`;
+  inputs `f0`, `c0 … c7`, `clk`; 256 partials). The registered partial
+  family is this bank inside `SplineOscCatmullRom<K>` and
+  `SplineOscBSpline<K>` (`design/spline-osc.md`), stdlib type families whose
+  capacity is derived from K and the alias budget.
 
 ## The step at a crossover (measured, not built)
 

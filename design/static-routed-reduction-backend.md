@@ -2,11 +2,19 @@
 
 Date: 2026-08-08 (America/Los_Angeles)
 
-Status: accepted architecture and implementation record.
+Status: mixed spec and sprint plan. The routed-sum foundation landed in
+#229 (2026-08-09) and the exact two-room terminals in #230; #244
+(2026-09-09) added lane-parallel wide banks on Metal (§9.1) and #245
+(2026-09-17) the block terminal for repeated rooms (§10.8,
+`block-carrier.md`). §1, §4, §5.2, §9 and §11 describe main; §3, §13,
+§14.6–§14.7 and §19 are the 2026-08-08 plan and its 2026-08-09
+qualification record, kept as history. Plan items that were never built
+are marked where they appear (§6, §12).
 
-The routed-sum denotation, compact Plan 6 delimiters, scalar LLVM reference,
-cooperative Metal execution model, first modal Cauchy migration, and exact
-fully factored ordinary two-room image are part of the production
+The routed-sum denotation, compact plan delimiters (introduced with
+`tropical_plan_6`; the schema is now `tropical_plan_7`), scalar LLVM
+reference, cooperative Metal execution model, first modal Cauchy migration,
+and exact fully factored ordinary two-room image are part of the production
 implementation. The scalar Bank formulas remain the independent f64 oracle.
 The first Metal publication deliberately has a scoped float32 perceptual
 contract, recorded in section 14.6, rather than claiming f64 agreement over
@@ -98,10 +106,12 @@ The routed IR makes the remaining independent operations legally schedulable.
 
 ## 3. Starting repository facts
 
-The implementation must respect these current facts rather than inventing a
-parallel subsystem beside them:
+As of 2026-08-08, the implementation had to respect these facts rather than
+invent a parallel subsystem beside them:
 
 1. `Sig` is the authoring tree and `ENode` is the hash-consed trunk IR.
+   (Since #237, `Sig` is an `ExprId` handle into the builder arena,
+   `EmitArrow/Sig.lean`; there is no separate authoring tree.)
 2. The trunk is monomorphic, acyclic, closed-form, and state-free.
 3. `bankSum` is the existing exception that keeps backend-relevant structure
    as data.
@@ -127,8 +137,8 @@ Relevant implementation seams:
 
 - `lean/Tropical/EmitArrow/Sig.lean`
 - `lean/Tropical/Ir/Nodes.lean`
-- `lean/Tropical/Semantics/Sig.lean`
-- `lean/Tropical/Semantics/LowerSig.lean`
+- `lean/Tropical/Semantics/Sig.lean` (deleted in #237)
+- `lean/Tropical/Semantics/LowerSig.lean` (deleted in #237)
 - `lean/Tropical/Ir/Emit.lean`
 - `lean/Tropical/Plan.lean`
 - `lean/Tropical/Ir/Stage0.lean`
@@ -142,7 +152,8 @@ Relevant implementation seams:
 - `engine/runtime/FlatRuntime.*`
 - `lean/Tropical/Trust.lean`
 
-Current branch state at the time of this note:
+Branch state at the time of this note (merged as #229; no `DirectTerminal`
+remains):
 
 - `feat/room-universe-law` is 23 commits ahead of its remote.
 - `lean/Tropical/EmitArrow/Modal/OrientedRealize.lean` contains an uncommitted
@@ -190,8 +201,12 @@ The new backend machinery may not modify these contracts:
 ### 4.1 Closed-form time
 
 Every kernel remains a pure `f(tau, params)`. A routed sum owns no persistent
-state and observes no previous control value. Hold, seek, reverse, and repeated
-random-access rendering remain ordinary evaluation cases.
+state and observes no previous sample. Any control history it sees is carried
+in the parameter vector: a write discipline's companion slots (a glide's
+start value and start sample, an anchor's phase offset) change only at
+writes and are read as a closed form of τ (`host-param-dispatch.md`). Hold,
+seek, reverse, and repeated random-access rendering remain ordinary
+evaluation cases under the current parameter vector, companions included.
 
 ### 4.2 Whole-universe freezing
 
@@ -201,6 +216,10 @@ coordinate and used consistently throughout the complete deferred modal graph:
 ```text
 renderLive(G, p, t) = renderStatic(G, freeze(p, t), t)
 ```
+
+`p` is the parameter vector, write-discipline companions included, so
+`freeze(p, t)` is each control's value at `t` (a glided control's ramp
+evaluated at `t`), not its last raw write.
 
 Neither publication-time tables nor a cooperative Metal schedule may freeze a
 live s1 value for a whole tile.
@@ -233,7 +252,8 @@ For a routed output, contributions are added in lexicographic order:
 
 That order is part of the initial semantics. A Metal map may be parallel, but
 the gather for each result follows this order. There is no float reassociation
-or atomic accumulation in the first implementation.
+or atomic accumulation in a routed gather. A plain wide `bankSum` on a
+cooperative Metal plan is the exception since #244 (§9.1).
 
 ### 4.6 Fixed topology
 
@@ -348,6 +368,13 @@ rejected initially. Sequential routed phases are supported. Legacy nested
 
 ## 6. Type and storage work
 
+Not built. Routed results are float-only: `finishRoutedMappedValue`
+(`Ir/Emit.lean`) refuses any other result type ("routedSum results are
+float-only until typed array slots are supported"), the explicit restriction
+the last paragraph of this section allows. There is no `arraySlotTypes`.
+The rest of this section is the plan for typed array slots, still future
+work.
+
 The existing `CompileResult.array` records an element scalar type, but
 `Pack`/`Index` and MSL array declarations currently behave as float storage.
 Routed results make the latent distinction concrete.
@@ -423,7 +450,8 @@ with no capacity-sized body duplication.
 The engine currently parses the instruction stream even though it no longer
 uses it for code generation. Routed regions add new executable vocabulary, so
 the production representation bumps to `tropical_plan_6`; do not reinterpret
-Plan 5 in place.
+Plan 5 in place. (It did, in #229. The schema is now `tropical_plan_7`,
+6f66b06, and the runtime accepts only that.)
 
 The compiler, runtime parser, compatibility matrix, negative schema gates,
 precompiled web artifacts, and fixture manifests move together. The runtime
@@ -477,10 +505,18 @@ the Metal algorithm to satisfy CPU realtime throughput.
 
 ### 9.1 Two ABI modes
 
-Preserve the existing byte-frozen one-thread-per-sample kernel for plans with
-no routed regions.
+The one-thread-per-sample kernel is kept for plans with no routed region and
+no wide top-level bank. A plan is cooperative (`FlatPlan.metalCooperative`,
+`Plan.lean`) when it has a routed region or, since #244, a top-level
+`ReduceBegin` of at least `metalCoopReduceThreshold = 32` trips whose
+accumulator is not `int32`. Such a bank runs lane-parallel: each lane folds
+the indices `lane, lane + groupSize.x, …` into a partial, and lane 0 adds
+the partials in lane order (`EmitMsl.lean`). For i64 banks the result is
+bit-identical to the serial left fold. For float banks it reassociates the
+authored fold, and the result depends on the device's group width; it is
+covered by the f32 Metal tolerance contract, not by the array-order claim.
 
-Plans containing routed regions use a cooperative header:
+Cooperative plans use this header:
 
 ```metal
 kernel void tropical_kernel(
@@ -706,7 +742,7 @@ Grand total for the live two-room image:
 This replaces the DirectTerminal experiment's approximately 20,160 logical
 complex quotient sites per sample across landing, rendering, and strike work.
 The saving is realized only if the intermediate image is materialized once and
-reused; re-spelling the formulas as independent `Sig` trees forfeits it.
+reused; re-spelling the formulas as independent expressions forfeits it.
 
 ### 10.4 Routed phases
 
@@ -802,11 +838,14 @@ current bank, compute one scale through routed norm sums, scale all atoms and
 the exact strike image, then continue.
 
 The first optimized product shape is the source plus two ordinary 32-mode
-rooms already covered by the branch tests. The routed backend is not limited to
-two rooms, but repeated coincident rooms can require higher-order confluent
-atoms. Existing scalar Bank algebra remains the reference/fallback until a
-bounded higher-order factored schedule is separately proven. No public chain
-may silently choose a mathematically different shortcut.
+rooms already covered by the branch tests. Repeated coincident rooms, and
+every other plain spine except the two exact two-room schedules, now lower
+through the block terminal (#245, `block-carrier.md`): coincident poles are
+grouped into clusters and carried by suffix divided differences, so no
+`1/(zᵢ − zⱼ)` inside a cluster is formed. That carrier is total; a cluster
+of more than three value classes splits and divides by its gaps, as the
+collected fold did. The scalar Bank algebra remains the reference. No public
+chain may silently choose a mathematically different shortcut.
 
 ### 10.9 Forests, bloom, and terminal binding
 
@@ -871,6 +910,11 @@ the flow split).
 
 ## 12. Proof and trust obligations
 
+Not built as listed. The trust ledger (`lean/Tropical/Trust.lean`) has one
+routed obligation, `ROUTED_SUM_PRESERVES_AUTHORED_ORDER`, beside
+`REDUCE_REGION_EXECUTES_IN_ARRAY_ORDER`; none of the eight IDs below exists.
+They remain proposals. The plan as written:
+
 Add or revise explicit obligations:
 
 1. `ROUTED_SUM_DENOTES_AUTHORED_FOLD`
@@ -896,7 +940,8 @@ Add or revise explicit obligations:
 
 Keep `REDUCE_REGION_EXECUTES_IN_ARRAY_ORDER` for legacy `bankSum` until its
 production clients migrate. Do not weaken it merely because the new routed
-path exists.
+path exists. (Its MSL clause, a scalar left fold, does not hold for a wide
+float bank on a cooperative plan since #244; §9.1.)
 
 ## 13. Implementation checkpoints and commits
 
@@ -1057,10 +1102,9 @@ room-specific terminal because the chosen outcome now includes the reusable
 IR, typed storage boundary, Plan schema, generic Metal schedule, and a second
 production consumer.
 
-The exact two-room follow-up is staged on
-`feat/exact-two-room-specialization` for review against `main`. Keep semantic,
-backend, and modal-specialization changes separable so the series can be split
-or restacked without rewriting the denotational core. Branch publication and
+The exact two-room follow-up landed in #230. Keep semantic, backend, and
+modal-specialization changes separable so the series can be split or
+restacked without rewriting the denotational core. Branch publication and
 merge remain explicit integration decisions.
 
 ## 14. Test matrix
@@ -1082,7 +1126,7 @@ merge remain explicit integration decisions.
 
 - f64 output byte-equals explicit authored folds;
 - nested legacy banks around sequential routed phases remain legal;
-- far Q32.32 coordinates remain exact;
+- far Q32.32 coordinates remain exact (the clock is Q48.16 since 87127f5);
 - WASM equals JIT on synthetic routed fixtures;
 - cold compilation remains below the standing six-second ceiling on the exact
   product graph; and
@@ -1090,7 +1134,8 @@ merge remain explicit integration decisions.
 
 ### 14.3 MSL source/ABI tests
 
-- ordinary plans retain the existing header/goldens exactly;
+- ordinary plans retain the existing header/goldens exactly (since #244,
+  a plan with a wide top-level bank is cooperative too, §9.1);
 - routed plans emit the cooperative header and no serial routed `for` nest;
 - one uniform bounds exit per sample group;
 - barriers occur only at verified uniform phase boundaries;
@@ -1110,7 +1155,9 @@ merge remain explicit integration decisions.
 - callback provenance guard still rejects direct submission;
 - epoch tags, source/device coordinates, activation, and retargeting remain
   exact;
-- hot-swap between dispatch kinds is safe; and
+- hot-swap between dispatch kinds is safe (the swap carries the sample
+  clock, `test_metal_hotswap`; continuity of anything else across a
+  structural edit is currently unsupported); and
 - zero-frame, over-cap, missing-buffer, and device-unavailable paths fail
   closed.
 
@@ -1256,7 +1303,9 @@ phase model cannot fit scratch or register constraints.
 Mitigation: outputs are themselves distributed across lanes and each row is
 only O(32) contributions in the current room. If profiling proves that gather
 dominates, introduce an explicitly different pairwise numerical policy with a
-new oracle/error contract; never silently change `bankSum` order.
+new oracle/error contract; never silently change `bankSum` order. (A wide
+float `bankSum` on a cooperative Metal plan does fold in lane order since
+#244, under the f32 tolerance contract; §9.1.)
 
 ### Generated MSL remains too large
 
@@ -1280,7 +1329,7 @@ linear room run independently and reuse routed reductions on both sides.
 Mitigation: keep a declared maximum stage capacity and the scalar Bank
 reference. Add higher-order confluent images only with a proved bounded
 schedule. Do not claim an arbitrary-length optimized fast path from the
-two-room proof.
+two-room proof. (Taken up by the block terminal, #245; §10.8.)
 
 ### JIT compilation still blocks Metal publication
 
@@ -1291,7 +1340,8 @@ compilation in a separately reviewed Metal-primary lifecycle change.
 ### A general IR change destabilizes unrelated plans
 
 Mitigation: ordinary plans preserve their old MSL header, dispatch, and
-goldens. New fields are omitted when unused. Introduce routed regions beside
+goldens (except wide top-level banks, cooperative since #244, §9.1). New
+fields are omitted when unused. Introduce routed regions beside
 legacy reductions, prove both, then migrate clients incrementally.
 
 ## 17. Stop/replan conditions

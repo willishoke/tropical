@@ -1,6 +1,8 @@
 # Spectral family and complex envelope (S2, S3)
 
-Date: 2026-11-07. Status: landed on `feat/spectral-family`.
+Date: 2026-11-07. Status: §1–§7 landed in #249 and §8 in #250
+(2026-11-07); §9 landed in #266 (2026-11-25). §4–§7 and §8's findings
+record the state at landing.
 
 This note covers the first two slices of the spectral plan: S2, the
 partial family term, and S3, the complex spectral envelope. It records
@@ -83,8 +85,9 @@ Nyquist is evaluated, with edge weight 0.
 - `lean/Tropical/Testing/SpectralFixtures.lean` holds `SpectralSaw`,
   `SpectralLowpassSaw` and `ExpCutoffLfo`. They are registered under
   `--fixtures`, so patches can instantiate them.
-- `lean/Tropical/Tropicaltest/Spectral.lean` holds the five tropicaltest
-  gates; `tropicaltest --spectral-only` runs them alone.
+- `lean/Tropical/Tropicaltest/Spectral.lean` holds seven tropicaltest
+  gates, the five of §4 and the two playground gates of §8;
+  `tropicaltest --spectral-only` runs them alone.
 - `tests/web/wasm_vs_jit.test.ts` holds two WASM≡JIT cases.
 - `benchmarks/spectral/bench.ts` takes the cost measurements.
 
@@ -323,8 +326,9 @@ Partials `k = 1..K` at `k·f0`, with weights
 | `even` | any-wire inlet, glided knob (1) | The even partials' gain relative to the odd ones. 0 with tilt 1 is a square. |
 | `partials` | uniform inlet, raw knob (64) | The live partial count, clamped to the capacity. |
 
-Structural fields in `params` (not slots; a change recompiles and
-hot-swaps):
+Structural fields in `params` (not slots). A change is a structural edit:
+it recompiles, and continuity across it is currently unsupported, so it
+is an authoring operation:
 
 - `partials_max`: the capacity `K` (default 64, at most 32767).
 - `wave`: `sine` (`Σ w_k sin kφ`, the default) or `cosine` (zero-phase
@@ -444,14 +448,18 @@ sample. The playable patch (128 partials, the animated lowpass) runs at
   (`lean/Tropical/Ir/Stage0.lean`, `loopTainted`) pins any instruction
   whose reaching defs read `loopIdx`, transitively. Whole-region moves
   are unchanged. No golden moved.
-- **A glide's discipline is not on any kernel port.** `Kernel.ofPlan`
-  attaches a discipline to the port named by its base. A glided knob has
-  no base port, only `#v0/#v1/#t0` companions, so a host that reads only
-  the kernel type cannot see the glide. The `typed-kernel` gate asserts
-  that every discipline names a port, so a corpus patch with a glided
-  knob fails it. The web player therefore exposes `knob` nodes (raw or
-  anchor), and the shipped patch wires every inlet it plays from one. Attaching the glide to a companion, or
-  giving it a port, is a kernel-manifest change, out of scope here.
+- **A glide's discipline was not on any kernel port** (resolved by #275).
+  `Kernel.ofPlan` attached a discipline to the port named by its base. A
+  glided knob has no base port, only `#v0/#v1/#t0` companions, so a host
+  that read only the kernel type could not see the glide, and the
+  `typed-kernel` gate, which asserts that every discipline names a port,
+  failed a corpus patch with a glided knob. The web player therefore
+  exposed `knob` nodes (raw or anchor), and the shipped patch wires every
+  inlet it plays from one. #275 put the glide on its target companion
+  `param:<base>#v1`, with a `base` field (`glideTarget` in
+  `lean/Tropical/Kernel.lean`), and the web `ParamWriter` applies it
+  (`design/host-param-dispatch.md`, "Patch-bay params";
+  `design/typed-kernel.md`).
 - **Live tables.** A `table` is structural. Making it live needs table
   inputs in the kernel port (`role: table`), which is out of scope.
 
@@ -583,7 +591,8 @@ reasons:
    says what continuity that would lack.
 
 The weights stay what they were: a table whose entries may be live slots.
-A column change is a structural edit: it recompiles and hot-swaps.
+A column change is a structural edit: it recompiles, and continuity across
+it is currently unsupported.
 
 **Sort and cull.** The lowering sorts the column ascending at assemble
 time, and the weights move with it (stable, ties in authored order). With
