@@ -13,6 +13,18 @@ A third, `spline-mod.json`, patches splines into splines: an LFO spline
 moves four control points of the wave, an envelope spline narrows the
 wave's `PhaseClip` width, and a third spline adds to its integer phase,
 each route scaled by a depth knob (`tests/web/spline_mod.test.ts`).
+The patches write their knobs under the disciplines of
+`design/host-param-dispatch.md` ("Patch-bay params"; `web/CLAUDE.md`,
+"Knobs"). In `spline-voice` and `spline-tremolo` the frequency knobs are
+anchored and the control points, `width`, `depth` and `level` glide over
+30 ms. `spline-mod` glides its control points and `level`; its other knobs
+are raw, its frequency knobs included (the compiler refuses an anchor
+there: the LFO and pulse clocks read the hold `select`, not τ, and `pitch`
+also feeds `pitch · ratio`). Its LFO and envelope clocks read
+`clk: select(hold_tau > −2⁶¹, toInt(hold_tau), clock)`: `hold_tau` is a
+raw param the curve display writes to hold those clocks while it draws one
+cycle, and restores before the next chunk (`web/CLAUDE.md`, "Held
+modulators").
 
 A spline is a shape read by a phase. It is a function of one phase
 coordinate, not a parametric Bézier curve. Every spline is periodic. At
@@ -48,7 +60,7 @@ clock: its phase is any integer phase signal.
   (`design/type-family.md`): `PeriodicCatmullRom<K>` and
   `PeriodicBSpline<K>`, `1 ≤ K ≤ 1024`, e.g. `PeriodicCatmullRom12`.
   Each has inputs `phase` (int, Q0.32) and `c0 … c(K−1)` (float, live when
-  wired from `param:` slots) and output `out`. The size-8 members are also
+  wired from `param:` slots, raw or glided) and output `out`. The size-8 members are also
   registered at boot. Other bases are one `splineSig` call in a builder.
 
 ## Envelopes: the pulse width is a phase warp
@@ -87,8 +99,11 @@ the dip and the slope jump together.
   2³²: in a `PhaseClip → PhaseClip` chain the second gate is high for the
   whole of the first one's hold.
 - **Width carrier.** The width is a float, so a knob is an ordinary
-  `param:` slot and a `set_param` moves it without a recompile. Inside, it
-  becomes an integer word `W`, the width in units of 2⁻³² of a cycle.
+  `param:` slot and a `set_param` moves it without a recompile. A patch may
+  declare it `glide` instead (`spline-voice` does); the host then writes the
+  glide's companions and the kernel reads a ramp of τ
+  (`design/host-param-dispatch.md`). Inside, it becomes an integer word
+  `W`, the width in units of 2⁻³² of a cycle.
 - **Out of range.** A static width must lie in `[2⁻³³, 1]`: `(0, 1]` less
   the widths narrower than half a phase unit, whose word would round to 0.
   The interval is declared on the port (`InputDecl.interval?`).
@@ -141,13 +156,20 @@ Per sample, per spline:
 - four `index` reads;
 - about 12 multiply-adds;
 - one divide;
-- the table pack, `K + 3` stores. When the controls are `param:` slots,
-  the pack's inputs are stage 0 and are computed once per call, in the port
-  kernel's prologue (checked with `TROPICAL_STAGE0_DUMP` on the
-  `spline-live` patch, 2026-11-25). The stores themselves stay in the frame
-  loop: after `opt -O2` on the dumped `spline-voice` kernel, only the loads
-  of the control values are hoisted (2026-11-30). A control wired from a
-  signal (`spline-mod`'s LFO route) adds its own per-frame arithmetic.
+- the table pack, `K + 3` stores. When the controls are raw `param:`
+  slots the pack is stage 0: it runs once per call, in the port kernel's
+  prologue, and the frame loop only reads the table (the emitted
+  `kernel.ll` of the `spline-live` gate's patch, and of `spline-voice` as
+  it was before its controls glided; `tropicalc --out`, 2026-12-02). A
+  glided control is a ramp of τ (`glideWire`, which reads the sample
+  index), so the pack and its inputs run per frame: the shipped
+  `spline-voice`, `spline-tremolo` and `spline-mod` kernels pack every
+  table in the frame loop. `web/CLAUDE.md` measures the glide at about 2×
+  the raw kernel's render cost. A control wired from a signal
+  (`spline-mod`'s LFO route) is per frame too, and adds its own
+  arithmetic. So is a table of literal controls (an LFO shape fixed in the
+  patch): literals are stage `fold`, which stays in the frame loop
+  (`design/spline-spectrum.md`, "Stage 0").
 
 `index` keeps its generic bounds check: two compares and a select per read.
 The check never fires, since `i ∈ [0, K)` and `i + 3 ≤ K + 2` hold by

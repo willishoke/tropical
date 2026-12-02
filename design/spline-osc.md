@@ -216,12 +216,16 @@ A hard switch would step by up to the whole tail at the top edge. The
 from `τ = 2⁴⁰` and checks each step against the bound.
 
 The session supports this when the host writes `f0` with the `anchor`
-discipline and `phase` as its `#phase` companion. Patch-bay types do not
-declare disciplines yet; the playground does, per knob. Once patch-bay types
-can declare write disciplines, this type should declare `f0` anchored with
-`phase` as its `#phase` companion, and the controls `c0 …` raw. Until then a
-plain `set_param` on `f0` retunes without re-anchoring, so the phase jumps by
-`Φ(inc₁, C) − Φ(inc₀, C)`, as it does for every oscillator.
+discipline and `phase` as its `#phase` companion. A patch-bay type declares
+that on the input (`InputDecl.anchor?`, `PortAnchor` in
+`lean/Tropical/PortFormat.lean`, #272), and a patch's `paramDecl` may then
+be `"discipline": "anchor"` (`design/host-param-dispatch.md`, "Patch-bay
+params"); `ClockPhasor.freq` does. `SplineOsc…<K>` does not yet: its `f0`
+declares no anchor, so the session refuses an anchored param wired to it,
+and a raw `set_param` on `f0` retunes without re-anchoring: the phase jumps
+by `Φ(inc₁, C) − Φ(inc₀, C)`, as it does for every oscillator without a
+declared anchor. Declaring `f0` anchored, with `phase` as its companion and
+`clk` as its clock, is the missing step.
 
 ## What it supports and refuses
 
