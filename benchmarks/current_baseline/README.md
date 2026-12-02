@@ -45,9 +45,10 @@ Run the focused schema/provenance gates with:
 python3 benchmarks/current_baseline/test_run.py
 ```
 
-The accepted M1 Pro evidence row and its interpretation are linked from
-[`findings.md`](findings.md). Older schema-1/schema-2 rows are historical and
-must not be used for exact-product decisions.
+The accepted M1 Pro evidence row (2026-07-28, `b0c89b9`) and its
+interpretation are linked from [`findings.md`](findings.md); it has not been
+re-run since, and that file lists what has changed. Older schema-1/schema-2
+rows are historical and must not be used for exact-product decisions.
 
 ## Cache safety
 
@@ -64,10 +65,11 @@ Two opt-in benchmark controls are available:
 - `TROPICAL_KERNEL_CACHE_DISABLE=1` disables disk reads and writes.
 
 The harness removes every inherited `TROPICAL_*` variable, then explicitly
-sets and records stage-0 enabled, banked realization, JIT O2, synchronous Metal
-for baseline rows, and its cache root. A cold sample is a complete generation
-with a fresh root; the paired warm sample is a second complete generation
-reusing only that root. It snapshots the ordinary cache before and after and
+sets and records stage-0 enabled, banked realization, JIT O2, the default
+Metal render tile (`TROPICAL_METAL_RENDER_TILE_FRAMES` unset), and its cache
+root. Metal probes wait on the worker's exact next tile. A cold sample is a
+complete generation with a fresh root; the paired warm sample is a second
+complete generation reusing only that root. It snapshots the ordinary cache before and after and
 records a SHA-256 digest over every relative path and file digest. If another
 process changes the ordinary cache during the measurement, the trailer retains
 the added, removed, and modified paths so a contaminated run cannot masquerade

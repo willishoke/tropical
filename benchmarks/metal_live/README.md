@@ -4,7 +4,7 @@ The current harness exercises the real emitted Metal kernel, the off-RT epoch
 render worker, and the mandatory dual-loaded JIT reference. It has two modes:
 
 ```sh
-# Bdev=128/256/512, Rgpu=512, all four write disciplines
+# Bdev=128/256/512, Rgpu=512, four of the five write disciplines
 benchmarks/metal_live/run.sh --mode latency
 
 # Authorized release-candidate row on the canonical M1 Pro
@@ -18,8 +18,9 @@ The latency probes are compiled fresh from the playground graphs in
 probe is an echo: its output is a knob aliased to the slot the discipline's
 write lands in (`probe.raw`, glide's `probe.glide#v1`, `probe.freq`,
 `master.velocity`), and the harness sets `master.gain` to 1, so the first
-block that carries the write reads back exactly the written value. The soak
-compiles the `modal-bank-512` matrix graph the same way.
+block that carries the write reads back exactly the written value. The probed
+disciplines are raw, glide, anchor_clock and velocity; plain `anchor` is not
+probed. The soak compiles the `modal-bank-512` matrix graph the same way.
 
 ```sh
 # JIT only, Bdev=128, nothing recorded: what `make validate` and CI run
@@ -38,9 +39,9 @@ engine boot block length is independently selectable with
 default to 512 in the live product configuration. The retired future-block
 pipeline controls and depth diagnostic are absent.
 
-## Current support envelope
+## Support envelope (last qualified 2026-07-30, `8d92a64`)
 
-The current release-qualified Live-Metal envelope is limited to
+The last release-qualified Live-Metal envelope is limited to
 Bdev=512/Rgpu=512 with a four-tile worker capacity on the canonical Apple M1
 Pro (`MacBookPro18,1`, 16 Metal cores, macOS 26.3). Candidate `8d92a64` has a
 retained
@@ -51,6 +52,20 @@ Metal/JIT checkpoints measure 143.947, 144.070, 142.615, and 143.968 dB; all
 activation, ownership, and device-continuity faults were zero; and 285 valid
 post-warmup RSS samples showed no material growth. No other hardware or
 device/render quantum is inferred.
+
+That row is the evidence; it has not been re-qualified since. It predates
+multichannel output and tile coordinates (`982a74d`, 2026-08-27), lane-parallel
+banks on Metal (`e5dccd4`, 2026-09-09), the typed static-shape kernel with
+per-chunk dispatch (`dc13ab6`, 2026-10-28), the Q48.16 clock rail (`87127f5`,
+2026-11-01), typed ports (`4825dc6`, 2026-11-10) and the anchor_clock
+discipline (`9305651`, `cc57f5b`, 2026-11-24). The `8d92a64` row exercised
+plain `anchor`; since `cc57f5b` the gate requires `anchor_clock`, so the
+current gate set has no passing long row. A Metal defect has been documented
+since (2026-11-25): under `anchor` and `anchor_clock` the slot-driven increment
+is computed on Metal's f32 value path, so the phase step at an anchored write
+grows with τ (the Metal known issue in
+[`design/host-param-dispatch.md`](../../design/host-param-dispatch.md)); it is
+not fixed.
 
 An earlier Bdev=512/Rgpu=512 600-second row on the same M1 Pro blocked on one
 latched render starvation observed at the first measured poll. The preserved
@@ -94,7 +109,7 @@ starvation at every startup/measured boundary, zero queue/callback/activation
 faults, complete ordered worker telemetry, and full clock-jump/hot-swap
 acknowledgement. This short validation closes the reverse-crossing blocker and
 warranted a new 600-second release-qualification row. The subsequent passing
-`8d92a64` long row now qualifies only the exact envelope stated above.
+`8d92a64` long row qualified only the exact envelope stated above.
 
 The retained B=128/D=3 and B=512/D=3 failures in
 [`findings.md`](findings.md) describe the superseded callback-owned
