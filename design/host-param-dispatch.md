@@ -35,9 +35,12 @@ document is the intent and the code is the bug.
 Omitted when empty; a host that does not read it treats every write as `raw`
 (old plans, old hosts: both unaffected). Slot names are `param:<name>`.
 
-All disciplines below are **stateless re-anchorings**: the "state" they touch
-lives in param slots the kernel reads as pure functions of τ — navigable,
-transferable by name across hot-swap, exactly like everything else. A write
+The kernel stays stateless under every discipline below. The state a write
+leaves behind lives in companion param slots the kernel reads as closed forms
+of τ (`architecture.md`, "The thesis"): it changes only at writes, and it is
+navigable like any other param. It is not carried across a hot-swap: every
+slot, companions included, reseeds from the new plan's defaults, and no host
+reapplies companions (each discipline below says what that means). A write
 needs two ambient values from the host: `now` (the exact source-sample epoch
 at which the transaction's captured generation becomes audible) and `SR`
 (the kernel's sample rate).
@@ -109,6 +112,16 @@ not. The ramp ends at `v0 + (v1 − v0)`, which is `target` to within an ulp.
 
 The base slot `param:<name>` is not written (glided knobs have no base slot;
 the companions are the value).
+
+The host stamps `now` in the sample index. A patch-bay glide (`glideWire`)
+and an ordinary playground glide (`glideExpr`) measure `τ` on the same sample
+clock, so the two agree. A playground modal-control glide (`phaser.center`,
+through `glideExprQAt`) measures on the master clock `M` (`velocity` below)
+instead: with `tau_base ≠ 0` the write lands as a step, and with
+`velocity ≠ 1` the ramp's length scales. This is a
+known defect, recorded as the expected failure `glide-clock/tau-base`
+(`Tropicaltest/AnchorContinuity.lean`); fixing it needs a decision on which
+clock a knob glide runs on.
 
 The kernel type (`tropical_kernel_1`, `design/typed-kernel.md`) carries a
 glide on its target companion's input, `param:<name>#v1`, as
@@ -192,7 +205,8 @@ oscillator's sample at `now`). Known exceptions:
 If the `#phase` companion is absent from the loaded plan, degrade to `raw`.
 
 A hot-swap does not carry `#phase`: the fresh plan seeds it with 0, so an
-oscillator retuned by anchored writes jumps at the next structural edit.
+oscillator retuned by anchored writes jumps at the next structural edit
+(expected failure `anchor-continuity/structural-edit`).
 
 ### Patch-bay params
 
@@ -335,11 +349,21 @@ The write re-bases the origin so `M` stays value-continuous:
 1. `tau_base += (v_current − target) · now / SR` (the companion slot);
 2. write `param:<name> := target`.
 
+A hot-swap does not carry the clock: the playground's fresh plan seeds
+`master.velocity` with 1 and `master.tau_base` with 0
+(`Playground/DecodeMetadata.lean`, `collectParams`), and `load_patch_graph`
+reapplies neither. After any velocity write or seek, the next structural edit
+moves every generator's clock from `tau_base·SR + velocity·n` to `n`.
+
 ## Conformance
 
-- The Lean control plane and the C++ socket data-plane dispatch from the SAME
-  manifest table; a differential gate drives an identical write sequence
-  through both and requires identical slot trajectories.
+- There is one native executor. The Lean `set_param` route and the C++
+  socket route both reach it, and `param_dispatch_conformance` drives an
+  identical write sequence through both, pins the companions to the closed
+  forms above, and requires byte-identical output. The independent second
+  implementation is the web `ParamWriter`; the same suite's patch-bay glide
+  case requires it to move the same companions and play the same samples as
+  the native host.
 - A host that rounds differently, evaluates the glide with a different
   polynomial, or applies the phase bump un-quantized will pass casual
   listening and fail the differential — that is what the gate is for.

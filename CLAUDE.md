@@ -4,18 +4,30 @@ Realtime audio synthesis. The whole patch — every oscillator, filter,
 envelope, and wire — compiles to a single per-sample kernel. There is no
 runtime interpreter and no module boundary in the audio callback. Every
 kernel is closed-form: a pure function `f(τ, params)` of a time
-coordinate, with no per-sample state. Parameter edits write live slots;
-structural and topology edits hot-swap a fresh kernel at the current
-coordinate. There is no hidden DSP state to carry: oscillator phase is
-computed from the time coordinate, not latched. That does not make every
-edit click-free. Phase is `inc·C + φ` on the clock `C`, so a raw frequency
-write jumps it by `Δinc·C`; the `anchor` write discipline moves the
-`#phase` companion so the phase stays continuous
-(`design/host-param-dispatch.md`). A hot-swap starts every slot from the
-fresh plan's defaults, anchored offsets included. The native runtime swaps
-with no crossfade (it fades only on device start, stop and switch); the web
-player fades the old patch out and the new one in at the splice. A warped
-tap steps by `Δinc·shift` on a re-tune, by design.
+coordinate, with no per-sample state: oscillator phase is computed from the
+time coordinate, not latched. The state an instrument needs for live input
+sits in the parameter vector: the host applies each write under the
+discipline the plan declares (`raw`, `anchor`, `anchor_clock`, `glide`,
+`velocity`), which may also update companion slots (`#phase`, a glide's
+`#v0`/`#v1`/`#t0`, `tau_base`). That state changes only at writes, and the
+kernel reads it as a closed form of τ (`design/architecture.md`, "The
+thesis"). Phase is `inc·C + φ` on the clock `C`, so a raw frequency write
+jumps it by `Δinc·C`; the `anchor` discipline moves `#phase` so the phase
+stays continuous (`design/host-param-dispatch.md`). A warped tap steps by
+`Δinc·shift` on a re-tune, by design.
+
+Parameter edits write live slots. Structural and topology edits recompile
+and publish a fresh kernel at the current coordinate, but live recompile is
+currently unsupported as a performance feature: the swap carries only the
+sample index, and every slot reseeds from the new plan (session raw params
+come back at their last value; glides snap to target; anchored `#phase` → 0,
+so anchored oscillators jump; playground/Reversible `master.velocity` → 1
+and `master.tau_base` → 0). Continuity across a structural edit is
+unsupported; treat structural edits as an authoring operation. The expected
+failure `anchor-continuity/structural-edit` records it. The native runtime
+swaps with no crossfade (it fades only on device start, stop and switch).
+The web player plays precompiled patches and issues no structural edits;
+its only envelope is a smoothstep fade on start and stop.
 
 ## Build
 
@@ -166,7 +178,9 @@ resolved `Program` (lowered)
   every realization bit-identical, floats included (no associativity
   precondition) — a theorem since slice 3c (`EmitArrow/BankOrder.lean` +
   `Ir/EmitBankLaws.lean`; trusted base = one named assumption,
-  `REDUCE_REGION_EXECUTES_IN_ARRAY_ORDER`). The waist of the
+  `REDUCE_REGION_EXECUTES_IN_ARRAY_ORDER`). One exception: cooperative
+  Metal folds a wide (≥ 32) float bank as lane partials, which reassociates
+  the sum and is held to the f32 tolerance instead. The waist of the
   hourglass: the smallest IR sufficient for any per-sample evaluator.
   `Sig` is a stable `ExprId` in this `ENode` trunk. Smart constructors
   intern children before parents in the active `BuildM`; other producers
@@ -268,8 +282,14 @@ observation artifact of the same plan.
 rebuild the synthetic root, lower, emit, and hot-swap. Ordinary parameter
 changes write `param:<name>` slots without relowering. `FlatRuntime` carries
 only `sample_index` across publication; it does not transfer registers, arrays,
-or slots by name. Current parameter values come from the session/control layer
-and the fresh plan defaults.
+or slots by name. Every slot starts from the fresh plan's defaults: the MCP
+session puts its raw param values there, and companion slots reseed (see the
+top of this file).
+
+**Stage 0.** Parameter-only work is split off (`Ir/Stage0.lean`). On the JIT
+and wasm it is the kernel's prologue, run once per kernel call before the
+frame loop. A Metal artifact carries it as `stage0Ir`, a CPU pre-pass that
+`FlatRuntime` runs at load and after every accepted param write.
 
 There is no per-instance runtime gating: every included instance runs every
 sample. Current timing data, split by parameter writes versus structural
@@ -294,8 +314,10 @@ cross-checks pin target refinements and the JIT's realization variants:
   the unsplit (`TROPICAL_STAGE0=0`) kernel against the stage-0 split one.
 - `tests/web/param_dispatch_conformance.test.ts` — the same param-write
   sequence through the C++ socket data plane and through the Lean engine's
-  `set_param` renders byte-identical output, with the companion slots
-  pinned to their closed forms.
+  `set_param` (two routes to the one native executor) renders
+  byte-identical output, with the companion slots pinned to their closed
+  forms; a patch-bay glide through the web `ParamWriter` matches the native
+  host.
 - `tests/web/render_ahead.test.ts` — with no knob moving, the browser
   player's render-ahead output equals the direct render, sample for sample.
 - `tests/web/embedded_object.test.ts` and `tools/embedded_object.py` (in
@@ -352,6 +374,7 @@ lean/                 Lean 4: the production compiler + MCP server (one binary)
   Tropicalc.lean      `tropicalc`: the compiler with no runtime linked (patch → plan, manifest, artifacts)
   Tropicaltest.lean   golden + native realization-variant equivalence runner
   TropicaltestCore.lean  `tropicaltest-core`: the gates that need no runtime
+  TrustReport.lean    `trustreport`: renders design/trust-boundary.md from Tropical/Trust.lean
   ffi/                C shims: shim.c to libtropical, shim_wasm.c to libtropical_wasm (built by `make lean`)
   Tropical/
     Parse/            JSON ingest: Raise (normalizeProgramFile — the patch-bay
@@ -359,11 +382,11 @@ lean/                 Lean 4: the production compiler + MCP server (one binary)
                         (the surface parser AND the elaborator are retired)
     Stdlib.lean       re-exports EmitArrow/Stdlib.lean
     EmitArrow/        the arrow authoring substrate (Sig, Term, Numerics, Spectral, Spline, Patch, Modal, Gong)
-      Stdlib.lean       the stdlib as 21 arrow-combinator builders (`stdlibBuilders`) — the boot chain
+      Stdlib.lean       the stdlib as 20 arrow-combinator builders (`stdlibBuilders`) — the boot chain
     Ir/               lower → emit (authoring assembles directly; no elaborate)
       Strata.lean (the direct lowering) + Strata/{Basic,EArena,InlineInstances,IdentityElim}
       Core, Nodes, Cycles, Emit, CompileResolved, WireProgram, ConstFold
-      Stage0 (binding-time split: audio + coefficient kernel), EmitLlvm, EmitMsl
+      Stage0 (binding-time split: audio + coefficient plan), EmitLlvm, EmitMsl
     Session/          the session as a pure state transformer (`SessionM`): Registry,
                         Ingest (the patch-bay walk), Compile (the session compile)
     Session.lean      `SessionSt`, the session state
@@ -376,6 +399,11 @@ lean/                 Lean 4: the production compiler + MCP server (one binary)
     PortFormat.lean   a port value's scalar kind and fixed-point format (`frac_bits`)
     Toolchain/        Wasm.lean: bindings over libtropical_wasm (IR → wasm module or object)
     Ffi.lean          FFI bridge to libtropical (Runtime, DAC)
+    Semantics/        denotational semantics and the proofs (Expr, Strata, Plan, Staging, ModalUniverse)
+    Exact/            the Exact carrier: interval bounds on formulas and constants
+    Testing/          executable law and fixture checks
+    Tropicaltest/     the gate modules behind `tropicaltest` / `tropicaltest-core`
+    Trust.lean        the trust ledger (source of design/trust-boundary.md)
     Tools, Rpc, Serve, Resources, Frontend, …    MCP tool surface + RPC
 engine/               C++: plan parsing, LLVM JIT, per-sample execution, audio output
   c_api/              Stable C API — the boundary between Lean and C++
@@ -384,7 +412,7 @@ engine/               C++: plan parsing, LLVM JIT, per-sample execution, audio o
   metal/              MetalKernel (the MSL backend's host)
   toolchain/          libtropical_wasm: IR → wasm32 module or relocatable object
   dac/                Audio output (RtAudio)
-mcp/                  MCP behavioral tests (errors.test.ts, wire_dac.test.ts) + docs (CLAUDE.md, ERRORS.md)
+mcp/                  MCP behavioral tests (errors, wire_dac, type_family) + docs (CLAUDE.md, ERRORS.md)
 web/                  WASM/browser backend (precompiled-patch player)
   runtime/            extractable runtime package: KernelManifest + layout + WasmKernel + ParamWriter
   host/               main thread: AudioContext, worklet node, renderer Worker
@@ -403,7 +431,11 @@ tests/                Cross-cutting test surface
   fixtures/           Shared fixtures (flat plans, embedded-object patches, spectral, rounding_f32.ll)
   golden/             Audio goldens (cf/, embedded/, migration/), frozen MSL text (msl/),
                         and the per-program stdlib wire+port goldens (stdlib/)
-design/               Architecture and design notes (architecture.md is authoritative)
+design/               Architecture and design notes (architecture.md is authoritative; archive/ is historical)
+benchmarks/           Dated performance studies, each with its data and findings
+demos/                Python research and render scripts (modal, block carrier, gong, Karplus)
+lib/                  Submodules: json (nlohmann), rtaudio
+cmake/                Linker export lists and maps for libtropical / libtropical_wasm
 ```
 
 Unit tests for the compiler live inside the Lean tree (the `tropicaltest` and

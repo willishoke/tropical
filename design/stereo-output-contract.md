@@ -27,9 +27,9 @@ The canonical kernel buffer is frame-major interleaved:
 output[frame * outputChannelCount + channel]
 ```
 
-`buffer_length` continues to count sample frames, and the sample clock advances
-by frames rather than scalar buffer cells. Fused, microkernel, wasm, and Metal
-interpret the same layout.
+A kernel's frame count counts sample frames, and the sample clock advances
+by frames rather than scalar buffer cells. The JIT, wasm, and Metal interpret
+the same layout.
 
 Mono remains the compatibility case: `outputChannelCount = 1` gives the
 existing `output[frame]` layout. Native and browser hosts may broadcast a mono
@@ -64,17 +64,18 @@ source B -> dac.out, channel 1
 
 ## Scopes remain pull observations
 
-A scope tap is not a sink. It is a named module slot retained in the compiled
-plan. `render_window` evaluates the fused kernel at requested coordinates in
-observer-owned storage and projects those slots. This keeps the distinction
-explicit:
+A scope tap is not a sink of the audio artifact. It is an output channel
+(`tap:<id>`) of a separate observation artifact compiled from the same plan
+(`design/typed-kernel.md`). `render_window` evaluates the observation kernel at
+requested coordinates in observer-owned storage and reads the requested
+channels. This keeps the distinction explicit:
 
 - sinks are mandatory push outputs produced during ordinary execution;
-- scope taps are pull queries over an execution state.
+- scope taps are pull queries, evaluated only when an observer asks.
 
-The Plan semantics should expose both the target-indexed sink image and the
-final slot state. Scope semantics is repeated execution plus slot projection;
-it does not participate in sink routing, channel gains, or device negotiation.
+Scope semantics is execution of the observation artifact at the requested
+coordinates; it does not participate in the audio artifact's sink routing,
+channel gains, or device negotiation.
 
 ## Proof obligations
 

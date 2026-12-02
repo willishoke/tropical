@@ -22,7 +22,7 @@ Audit base: sprint integration line, 2026-07-28.
 | `tropical_plan_6` (integer time source) | unsupported/refused | N | N | N | refused | N | refused |
 | `tropical_plan_5` and older plans | unsupported/refused | N | N | N | refused | N | refused |
 | retired top-level state/output carriers in Plan 7 | unsupported/refused | N | N | N | refused | N | refused |
-| public parameter method `set_param` | current | N | Y | Y | N | future host | socket/RPC |
+| public parameter method `set_param` | current | N | Y | Y | N | `ParamWriter` | socket/RPC |
 | specialized parameter-method aliases | removed | N | N | refused | N | N | refused |
 
 `tropical_program_2` remains the current patch/session input schema. This
@@ -111,8 +111,8 @@ redefined source 0, so a Plan 6 document is refused).
 `schema: "tropical_plan_7"`. The native C load tail (`tropical_runtime_load`)
 requires a `schema: "tropical_kernel_1"` manifest (`design/typed-kernel.md`)
 whose first input is `tau:i64q16[frames]` with `frames` equal to the
-runtime's buffer length, whose params are scalar `f64`, `i32` or `i64`,
-whose one output is `f64` or `i32` `[frames, channels]`, and
+runtime's buffer length, whose params are scalar `f64`, `f32`, `i32` or
+`i64`, whose one output is `f64`, `f32` or `i32` `[frames, channels]`, and
 whose nested `plan` carries `schema: "tropical_plan_7"` and the `fused`
 realization. Missing, unknown, and older schemas fail with an error naming
 the unsupported boundary; Plan 6 additionally names its integer time source
@@ -143,8 +143,9 @@ aliases listed above fail as unknown operations.
   state-free Plan 7 only.
 - `mcp/errors.test.ts`: removed parameter methods, Program-2 root carriers,
   and wire aliases are refused at their public boundaries.
-- `param_dispatch_conformance.test.ts`: socket and Lean control-plane
-  implementations still agree through the one public `set_param`.
+- `param_dispatch_conformance.test.ts`: the socket route and the Lean
+  `set_param` route reach the one native executor and agree; the web
+  `ParamWriter` matches it on a patch-bay glide.
 
 Historical planning material remains searchable under `design/sprint-*` and
 `design/archive`, but is labeled as historical or superseded where it could

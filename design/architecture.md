@@ -42,15 +42,69 @@ the emitted kernel plus the plan metadata; it does not interpret the plan
 instruction stream to generate code.
 
 At run time, parameter changes write slots. They do not lower or compile a new
-graph. Structural selector changes and topology changes do. Publication is
-clickless because a new closed-form kernel resumes at the current coordinate,
-not because arbitrary kernel state is copied.
+graph. Structural selector changes and topology changes do, and publish a fresh
+kernel at the current coordinate with every slot reseeded from the new plan.
+Continuity across a structural edit is currently unsupported (see
+[Live-edit contract](#live-edit-contract)).
+
+## The thesis
+
+The kernel is one pure function `f(τ, params)`. It keeps nothing between
+samples: no registers, delay lines or feedback. An instrument needs live
+inputs, so the parameter vector carries some state. The host applies each
+write under the discipline the plan declares (`raw`, `anchor`,
+`anchor_clock`, `glide`, `velocity`; [host-param-dispatch.md](host-param-dispatch.md)),
+which may also update companion slots: a phase offset (`#phase`), a ramp's
+endpoints and start (`#v0`, `#v1`, `#t0` and its limbs), a clock origin
+(`tau_base`). That state changes only at writes, sits in named param slots,
+and the kernel reads it as a closed form of τ.
+
+So any τ can be evaluated directly under the current parameter vector.
+Scrubbing back evaluates the past under that vector, companions included: not
+a recording, and not the knobs alone. Before a glide's `#t0` the kernel plays
+`#v0`, the value at the write; an anchored oscillator's past carries the
+`#phase` chosen at its last write.
+
+Two times stay separate:
+
+- **τ**, the coordinate the kernel is total over. The host fills a Q48.16 τ
+  per frame (`clock_of_sample`, monotonic in the sample index); any τ is a
+  valid input.
+- **Performance time**, the order of writes. Params and companions change
+  only here, and hold still while τ is navigated.
+
+In the shipped instrument, navigation is itself a write: the playground's
+`master.velocity` and `master.tau_base` are params, and the kernel computes
+its master clock `M(n) = tau_base·SR + velocity·n` from them.
+
+The temps the emitters call registers (`register_count`, `NOperand.reg`) are
+SSA scratch within one sample, not state. Transcendentals are not IR
+primitives: `sinSig` and `expSig` (`EmitArrow/Numerics.lean`) and the `Sin`
+and `Tanh` stdlib programs are built from the arithmetic ops.
+
+Because a source is a closed form, its future is computable: an offset read
+`x(τ + Δ)` costs the same as `x(τ)`. `ReverseReverb` sums taps of its source
+at `τ + k·spacing`, weighted by `decay^k` on the tap index rather than on τ.
+Recursion on a signal from outside the closed form (an IIR on live input) has
+no closed form and is out of scope here.
+
+What is tested: the frozen `reverse_reverb` and `scrub_reverb` cf goldens
+cover reversal; `tropicaltest --anchor-only` checks anchored and glided writes
+in rendered audio, with two expected failures recorded there:
+`anchor-continuity/structural-edit` (a hot-swap reseeds `#phase`) and
+`glide-clock/tau-base` (a modal-control glide measures on the master clock
+while the host stamps `#t0` in sample index). There is no palindrome gate:
+the reversibility probes were retired in 04b11ac (2026-07-14).
+
+This replaces [cf-only.md](archive/cf-only.md), whose claim that the total
+state is the knobs plus τ does not hold once writes need companions.
 
 ## Live parameters select complete universes
 
 Every closed-form graph with live numeric controls follows one temporal law.
-For the complete deferred graph `G`, the vector `p` of its live controls, and
-the observation coordinate `t`:
+For the complete deferred graph `G`, the vector `p` of its live controls
+(companion slots included, which only the host writes), and the observation
+coordinate `t`:
 
 ```text
 renderLive(G, p, t) = renderStatic(G, freeze(p, t), t)
@@ -62,10 +116,13 @@ vector throughout the static rendering of the whole graph. It does not freeze
 each node after an
 upstream node has already rendered its history. Consequently, changing a live
 control rewrites observations of earlier coordinates to the counterfactual
-history selected by the new value. Restoring the same frozen vector restores
-the same output at the same effective observation coordinate. Hold, seek, and
-reverse are different routes to such coordinates; they do not add hidden
-history to the result.
+history selected by the new vector. For a raw write that is the new value; a
+disciplined write also moves its companions, so a glide keeps `#v0` before
+`#t0` and an anchor's past carries the new `#phase`. Restoring the same frozen
+vector, companions included, restores the same output at the same effective
+observation coordinate; writing a knob back to an earlier value does not
+restore its companions. Hold, seek, and reverse are different routes to such
+coordinates; they do not add hidden history to the result.
 
 Modal effects preserve this law by remaining deferred until an actual signal
 consumer or observation tap. A branch address changes only that branch's modal
@@ -135,10 +192,11 @@ dry/wet notch row uses the declared `6e-4` absolute lens and measured
 `5.246e-4`.
 
 Rooms may use fixed structural topology, immutable tables, and bounded
-capacities, but they do not contain parameter-history state or consult prior
-control values. Generic closed-form glide sources are ordinary members of
-`p`; a room consumes their value in the selected universe, not their previous
-targets. In particular, the public room envelope for source age `|t-u|` is
+capacities, but they do not contain parameter-history state. What history
+there is lives in `p`: a glide source's companions hold the value at its last
+write (`#v0`) and the write's start (`#t0`). A room consumes the glide's value
+in the selected universe and keeps no history of its own. In particular, the
+public room envelope for source age `|t-u|` is
 `exp(-6.91 * |t-u| / rt60(t))`: RT60 names the nominal ratio-one decay of the
 universe frozen at `t`, using the incumbent approximation to `ln(1000)`. It is
 not the accumulated physical loss
@@ -163,10 +221,12 @@ Keeping these phases separate prevents most architectural misunderstandings.
 | Control time | A host dispatches a parameter write according to the plan-carried discipline and writes one or more slots. | [`Plan.ParamDiscipline`](../lean/Tropical/Plan.lean), [`Engine.Audio`](../lean/Tropical/Engine/Audio.lean), [`tropical_socket`](../engine/c_api/tropical_socket.cpp) |
 | Sample time | The selected backend evaluates the closed-form kernel at a coordinate and current slot values. | [`EmitLlvm`](../lean/Tropical/Ir/EmitLlvm.lean), [`EmitMsl`](../lean/Tropical/Ir/EmitMsl.lean), [`FlatRuntime`](../engine/runtime/FlatRuntime.hpp), [`WasmKernel`](../web/runtime/kernel.ts) |
 
-Stage 0 is control-time computation, not persistent sample state. Its optional
-coefficient kernel runs at load and after relevant slot writes, publishing
-coefficient slots or whole coefficient-column generations for the sample-time
-kernel.
+Stage 0 is parameter-only computation, not persistent sample state. On the
+JIT and wasm it is the kernel's own prologue, run once per kernel call before
+the frame loop (once per buffer). On Metal the artifact carries it separately
+as `stage0Ir`, a CPU pre-pass that `FlatRuntime` runs at load and after every
+accepted param write, publishing slots and coefficient-column generations for
+the GPU kernel.
 
 ## Front doors
 
@@ -248,18 +308,19 @@ allocates typed module slots, partitions the synthetic root into nested
 
 [`Tropical.Ir.Stage0.hoistTyped`](../lean/Tropical/Ir/Stage0.lean) uses those
 blocks to split τ-independent, slot-derived work from the audio kernel. If
-nothing is hoisted there is only the audio plan. Otherwise the load carries:
+nothing is hoisted there is only the audio plan. The load carries
+([typed-kernel.md](typed-kernel.md)):
 
-- an audio LLVM kernel;
-- a coefficient LLVM kernel, run once at load and after control writes;
-- on Metal, an MSL audio kernel;
-- one `tropical_plan_7` metadata manifest for the loaded artifacts.
+- one LLVM port kernel (JIT, wasm), with the coefficient plan as its prologue;
+- on Metal, an MSL audio kernel plus `stage0Ir`, the coefficient plan as a
+  CPU pre-pass;
+- one `tropical_kernel_1` manifest, with the `tropical_plan_7` plan nested.
 
-Scalar coefficient slots tolerate the documented one-buffer race. Bank
-coefficient columns use three generations, so the audio block observes one
-whole published generation. For live Metal, the control thread narrows the
-selected slot/column generation into an immutable render-epoch request; the
-audio callback does not pack coefficient data.
+Each control write publishes one of three slot generations, and on Metal one
+of three coefficient-column generations, so a kernel call observes one whole
+published generation. For live Metal, the control thread narrows the selected
+slot/column generation into an immutable render-epoch request; the audio
+callback does not pack coefficient data.
 
 ## Invariant index
 
@@ -272,7 +333,7 @@ audio callback does not pack coefficient data.
 | Source-expression meaning | total [`ExprArena` denotation](../lean/Tropical/Semantics/Expr.lean) and extension stability in [`Semantics.Arena`](../lean/Tropical/Semantics/Arena.lean) | carrier-parametric denotation of stable `ExprId` roots as the arena grows | authoring inspection and later backend refinement proofs |
 | Bank order | direct arena denotation in [`EmitArrow.BankOrder`](../lean/Tropical/EmitArrow/BankOrder.lean) and emitter laws in [`Ir.EmitBankLaws`](../lean/Tropical/Ir/EmitBankLaws.lean) | `ENode.bankSum`, `ReduceBegin`/`ReduceEnd`, ordered tables | LLVM/JIT, wasm32, and MSL/Metal |
 | Stage separation | stage attributes and [`Stage0.hoistTyped`](../lean/Tropical/Ir/Stage0.lean) | typed per-instruction stage blocks plus coefficient slots/columns | staged native and Metal loads |
-| Host write discipline | playground decode/report and plan construction in [`Playground`](../lean/Tropical/Playground/) | `FlatPlan.paramDisciplines` and named companion slots | Lean host, C++ socket host, and other manifest hosts |
+| Host write discipline | playground decode/report in [`Playground`](../lean/Tropical/Playground/) and the session compile (`anchorParams`, `glideParams`) in [`Session/Compile`](../lean/Tropical/Session/Compile.lean) | `FlatPlan.paramDisciplines` and named companion slots | the native executor `FlatRuntime::dispatch_param_sync` (reached by Lean `set_param` and the socket) and the web `ParamWriter` |
 
 The formal and empirical status of these claims is tracked in the
 [trusted-boundary ledger](trust-boundary.md). Backend agreement is evidence for
@@ -283,9 +344,17 @@ a refinement obligation; it is not by itself a proof of source semantics.
 | Edit | Compiler work | Publication behavior |
 |---|---|---|
 | Parameter value | No relower. The host applies the `raw`, `glide`, `anchor`, `anchor_clock`, or `velocity` discipline and writes slots; stage-0 work reruns when present. | JIT publishes the captured generation at a callback boundary. Metal prepares a new render epoch off the callback and activates it at its reported exact `E`. |
-| Structural selector | Decode/lower/partition/emit again. Examples include a voice kind or a baked realization choice. | Publish a fresh kernel at the current coordinate. |
-| Topology | Rebuild the synthetic root, lower, partition, emit, and load. | Publish a fresh kernel at the current coordinate. |
-| Kernel publication | No semantic state migration. `FlatRuntime` carries only `sample_index`; fresh storage comes from the new manifest. Current parameter values are supplied by the control/session layer. | Atomic inactive-state build and flip; optional fade remains a device policy. |
+| Structural selector | Decode/lower/partition/emit again. Examples include a voice kind or a baked realization choice. | Publish a fresh kernel at the current coordinate; slots reseed (below). |
+| Topology | Rebuild the synthetic root, lower, partition, emit, and load. | Publish a fresh kernel at the current coordinate; slots reseed (below). |
+| Kernel publication | No state migration. `FlatRuntime` carries only `sample_index`; every slot, companions included, starts from the new plan's defaults. The MCP session puts its raw param values into those defaults; the playground's come from the graph JSON. No host reapplies companions. | Atomic inactive-state build and flip; optional fade remains a device policy. |
+
+Continuity across a structural edit is currently unsupported; structural edits
+are an authoring operation. After a swap, raw session params come back at
+their last value, a glide snaps to its target, an anchored `#phase` returns to
+0 (so an anchored oscillator jumps), and the playground's and Reversible's
+`master.velocity` and `master.tau_base` return to 1 and 0, so every clock
+moves to the raw sample index. The native swap has no crossfade. The expected
+failure `anchor-continuity/structural-edit` records the anchor case.
 
 There is no universal “every edit is sub-millisecond” contract. Parameter
 writes and structural recompiles are different operations and must be measured

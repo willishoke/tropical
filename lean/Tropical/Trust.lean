@@ -144,6 +144,18 @@ def obligations : Array Obligation := #[
     theoremSymbol := some "Tropical.Semantics.toResolved_preserves_denotation"
     limitation := "The theorem covers the reachable source-to-Core strata exit, including recursive instances and refusal behavior. CoreProgram-to-FlatPlan compilation and backend execution remain separate obligations."
     priority := .critical },
+  { id := "CORE_TO_PLAN_PRESERVES_DENOTATION"
+    statement := "Every successful compilation of a resolved CoreProgram to a FlatPlan (Ir.Emit hash-consing, CSE, and temp/slot allocation; CompileResolved per-instance packing; the session partition and plan assembly) preserves the program's denotation under Plan execution."
+    evidence := #[.executableGate, .golden, .inspection]
+    implementationPaths := #["lean/Tropical/Ir/Emit.lean",
+      "lean/Tropical/Ir/CompileResolved.lean", "lean/Tropical/Compile.lean",
+      "lean/Tropical/Semantics/Plan.lean"]
+    gateNames := #["patch-goldens", "production-non-emission",
+      "manual:CoreProgram-to-FlatPlan compile review"]
+    owner := "Lean compiler"
+    status := .open
+    limitation := "No whole-compiler theorem is stated. Only fragments are proved (the bank-order, routed-sum, and clock-rail compile lemmas under REDUCE_REGION_EXECUTES_IN_ARRAY_ORDER, ROUTED_SUM_PRESERVES_AUTHORED_ORDER, and CLOCK_RAIL_IS_EXACT), each from premises the recursive compileNode must supply; the universal compileNode invariant and its composition with TO_RESOLVED_PRESERVES_PROGRAM_DENOTATION remain open. Frozen goldens constrain behavior on a finite corpus only."
+    priority := .critical },
   { id := "STAGE_SIGNATURE_CLASSIFICATION_IS_CONSERVATIVE"
     statement := "For every generated well-formed expression DAG, an intern-time StageSig upper bound guarantees equal direct denotation in environments that agree through that stage."
     evidence := #[.theorem]
@@ -179,17 +191,18 @@ def obligations : Array Obligation := #[
     limitation := "Tropical.EmitArrow.compileClockRail_refines projects an assumed CompileResultRefinesScalar witness; it does not establish constructor compilation. The arena-native identities, signed-i64 image laws, and declared tau source lookup are proved, while whole compileNode constructor closure and correspondence from Plan execution to emitted LLVM/MSL integer execution remain open."
     priority := .critical },
   { id := "REDUCE_REGION_EXECUTES_IN_ARRAY_ORDER"
-    statement := "JIT, wasm, and MSL execute bank bodies at increasing indices with a scalar left fold and a dynamic count clamped to the static capacity."
-    evidence := #[.theorem, .executableGate, .inspection]
+    statement := "JIT and wasm execute bank bodies at increasing indices with a scalar left fold and a dynamic count clamped to the static capacity. MSL does the same, except in a cooperative Metal plan: a top-level float or i64 region of static capacity at least Plan.metalCoopReduceThreshold (32) with a constant initial value runs strided per-lane partials from the additive identity, and lane 0 then folds the initial value and the partials in lane order. For i64 that equals the array-order fold; for float it reassociates it, deterministically for a given threadgroup width."
+    evidence := #[.theorem, .executableGate, .inspection, .numericTolerance]
     implementationPaths := #["lean/Tropical/EmitArrow/BankOrder.lean",
       "lean/Tropical/Semantics/Expr.lean", "lean/Tropical/Semantics/Plan.lean",
       "lean/Tropical/Ir/EmitBankLaws.lean", "lean/Tropical/Ir/BankPlanLaws.lean",
-      "engine/jit/OrcJitEngine.cpp", "lean/Tropical/Ir/EmitMsl.lean"]
+      "engine/jit/OrcJitEngine.cpp", "lean/Tropical/Ir/EmitMsl.lean",
+      "lean/Tropical/Plan.lean"]
     gateNames := #["lake-build:Tropical.Proofs", "reduce-coverage",
-      "msl-column-guard", "manual:backend reduce-loop inspection"]
+      "msl-column-guard", "metal-vs-jit", "manual:backend reduce-loop inspection"]
     owner := "Backend correctness"
     status := .open
-    limitation := "Tropical.Ir.Emit.denoteExpr_bank_authored_order proves direct source order. Separately, Tropical.Ir.Emit.compileBankSum_execReductionRegion connects a successful stream to execReductionRegion only when recursive body compilation supplies delimiter balance, prefix closure, and freshness. Composition with source denotation, the universal compileNode invariant, and Plan-to-JIT/wasm/MSL execution refinement remain open."
+    limitation := "Tropical.Ir.Emit.denoteExpr_bank_authored_order proves direct source order. Separately, Tropical.Ir.Emit.compileBankSum_execReductionRegion connects a successful stream to execReductionRegion only when recursive body compilation supplies delimiter balance, prefix closure, and freshness. Composition with source denotation, the universal compileNode invariant, and Plan-to-JIT/wasm/MSL execution refinement remain open. The order theorems describe the array-order fold, so they do not cover Metal's cooperative float banks, which are held to the Metal f32 tolerance contract instead."
     priority := .critical },
   { id := "ROUTED_SUM_PRESERVES_AUTHORED_ORDER"
     statement := "Routed reductions map each item once and fold active contributions per output in authored item/emit order; cooperative Metal may parallelize the map but not reassociate the gather."
@@ -265,13 +278,13 @@ def obligations : Array Obligation := #[
     limitation := "The interval results do not yet bound distance from the true transcendental functions over their complete domains."
     priority := .high },
   { id := "HOST_PARAM_DISCIPLINES"
-    statement := "Lean and socket hosts apply the same re-anchoring formulas and slot order; Metal recomputes the whole transaction at its exact audible activation epoch E."
+    statement := "The native executor (FlatRuntime::dispatch_param_sync, reached by the socket route and the Lean set_param route) and the web ParamWriter apply the plan's re-anchoring formulas and slot order; Metal recomputes the whole transaction at its exact audible activation epoch E."
     evidence := #[.differential, .executableGate, .inspection]
-    implementationPaths := #["lean/Tropical/Engine", "engine/runtime/FlatRuntime.cpp", "engine/runtime/FlatRuntime.hpp", "mcp"]
+    implementationPaths := #["lean/Tropical/Engine", "engine/runtime/FlatRuntime.cpp", "engine/runtime/FlatRuntime.hpp", "web/runtime/params.ts", "tests/web/param_dispatch_conformance.test.ts", "mcp"]
     gateNames := #["mcp-protocol", "metal-ctest", "manual:host re-anchor inspection"]
     owner := "Host integration"
     status := .open
-    limitation := "The runtime deliberately does not transfer slot values kernel-to-kernel; hosts must reapply them by name. Hot-swap and retarget exactness are established by finite replay and stress."
+    limitation := "A hot-swap carries only the sample index: every slot, companions included, starts from the new plan's defaults, and no host reapplies companions, so continuity across a structural edit is unsupported (anchored #phase returns to 0, glides snap to their target, the playground's velocity and tau_base return to 1 and 0). A playground modal-control glide measures on the master clock while the host stamps #t0 in sample index, so with a nonzero tau_base the write lands as a step. On Metal an anchored write is not phase-exact (the slot-driven increment is computed in f32). These are expected failures or known issues, not refinements; retarget exactness is established by finite replay and stress."
     priority := .high },
   { id := "CACHE_KEY_COHERENCE"
     statement := "Every semantic execution change invalidates cached native kernels."
@@ -291,7 +304,7 @@ def obligations : Array Obligation := #[
     status := .external
     limitation := "Pinning and tests constrain versions; they do not verify the implementations of external compilers, frameworks, drivers, or hardware."
     priority := .high },
-  { id := "SERIALIZED_PLAN_SCHEMA_IS_PLAN_6_ONLY"
+  { id := "SERIALIZED_PLAN_SCHEMA_IS_PLAN_7_ONLY"
     statement := "Serialized plan entry points accept tropical_plan_7 only and reject retired schema carriers instead of translating or ignoring them."
     evidence := #[.inspection, .executableGate]
     implementationPaths := #["engine/runtime/FlatRuntime.cpp", "engine/runtime/NumericProgramParser.hpp", "lean/Tropical/PlanDecode.lean"]

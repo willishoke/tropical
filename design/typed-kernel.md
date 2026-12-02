@@ -2,12 +2,16 @@
 
 Status: **Landed through T3** (2026-10-28). Decided in conversation with
 the owner; T0–T3 are built, T4 is folded into T3 (the scope reads output
-channels), T5 is landed with T3 (the web runtime binds the port), T6 and T7
-remain. The "What it states" sections below are the design; the
-"As built" section records where the implementation settled. This document *replaces* §2, §3 and §4 of
-`kernel-artifact-abi.md` and narrows §1, §5 and §6. It honours `cf-only.md`
-without amendment: a kernel was always `f(τ, params)`, and this document
-makes the port say so. `architecture.md` and `compatibility-matrix.md` are
+channels), T5 is landed with T3 (the web runtime binds the port), T6
+remains. For T7, `kernel-artifact-abi.md` is archived
+(`archive/kernel-artifact-abi.md`) rather than rewritten. The "What it
+states" sections below are the design; the "As built" section records where
+the implementation settled, and the dated sections after it (embedded
+objects, the `int32` kind, typed ports, the float format) record features
+landed on the port since, through 2026-11-30. This document
+*replaces* §2, §3 and §4 of `archive/kernel-artifact-abi.md` and narrows §1,
+§5 and §6. A kernel was always `f(τ, params)` (`architecture.md`, "The
+thesis"), and this document makes the port say so. `architecture.md` and `compatibility-matrix.md` are
 amended by the migration section at the end, not by this text.
 
 ## The decision
@@ -66,8 +70,9 @@ Kernel
   outputs : [ (name, elem, shape) ]
 ```
 
-- `name` is the identity that survives a hot-swap. Controls project from one
-  artifact to another by exact name, as slot names do today.
+- `name` is the input's identity: hosts and clients write params by name.
+  No host projects values from one artifact to the next by name; a hot-swap
+  starts every input from the new artifact's defaults (below).
 - `elem` is the element type. The JIT and wasm realizations use `f64` for
   values and `i64` for rails, or `f32` for values in an artifact compiled at
   binary32 (`--float f32`, "The float format per target" below); Metal
@@ -239,14 +244,18 @@ copies the device's current input buffer in before the call. Latency is one
 buffer, chosen by the user through N. Nothing writes back; any feedback a
 user builds by routing an output to the next call's input is an explicit,
 buffer-delayed loop in the host, outside tropical, and the kernel never sees
-a cycle. Under `cf-only.md`'s two time axes, a live input is a parameter of
+a cycle. With τ and performance time kept apart (`architecture.md`, "The
+thesis"), a live input is a parameter of
 array shape that changes on performance time; scrubbing τ holds the last
 buffer constant exactly as it holds a knob.
 
-**Hot-swap.** Unchanged in substance: the host keeps its origin coordinate,
-projects controls into the new artifact's input record by name, and flips.
-There is no register, array or slot transfer. Inputs the new type lacks are
-dropped; inputs it adds take their defaults.
+**Hot-swap.** The host keeps its origin coordinate (the sample index) and
+flips. There is no register, array or slot transfer, and no by-name
+projection: every input, companions included, takes the new artifact's
+default. The MCP session puts its raw param values into those defaults, so
+raw params come back at their last value; glides snap to target and anchored
+`#phase` returns to 0. Continuity across a structural edit is currently
+unsupported (`architecture.md`, "Live-edit contract").
 
 **Scope.** A separate artifact of the same plan, with its own N and its own
 τ array. This is what "dual publication" has been in disguise; it stops
@@ -257,7 +266,7 @@ needing a special load entry point.
 - **Binding-time analysis** (`Ir/Stage0.lean`'s classifier) survives as an
   optimization with no name at the port: it feeds LICM on the JIT and the CPU
   pre-pass on Metal. Its typed-stage theorems
-  (`proof-initiative-4-staging-refinement.md`) still hold; they now gate a
+  (`archive/proof-initiative-4-staging-refinement.md`) still hold; they now gate a
   realization, not a manifest field.
 - **`bankSum`**, the block carrier and the modal math are untouched; they run
   at assemble time in Lean and emit instructions, not kernels.
@@ -301,7 +310,7 @@ entry point is byte-identical coming out); every step below must hold
 | T4 | τ as an input: the host fills it; `render_window` renders the observation kernel's output channels. **Landed with T3.** | scope output identical to the previous `render_window` for integer coordinates |
 | T5 | Web runtime: `KernelManifest` is `tropical_kernel_1`; `wasm_vs_jit` and `web_plans_vs_jit` on the new ABI. **Landed with T3.** | both suites green |
 | T6 | Realtime input: a `signal` role, a DAC input path, one patch that uses it. | a feedforward patch (delay-free FIR on mic) renders byte-identically between a recorded buffer and the live path |
-| T7 | Retire `kernel-artifact-abi.md` §2–§4; update `architecture.md`, `compatibility-matrix.md`, `engine/CLAUDE.md`. | docs describe only what exists |
+| T7 | Retire `kernel-artifact-abi.md` §2–§4 (now `archive/kernel-artifact-abi.md`); update `architecture.md`, `compatibility-matrix.md`, `engine/CLAUDE.md`. | docs describe only what exists |
 
 T0 and T1 are independent. T2 and T3 must land together or behind a flag,
 since the signature and the loader change in lockstep. T6 is the only step
