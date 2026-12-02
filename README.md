@@ -62,7 +62,7 @@ here.
 
 Tropical is a research project, not a product. Its interfaces and formats
 change often, and so do its central claims: the closed-form-only spec it
-followed from mid-2026 was retired in December (see History). Expect
+followed was retired in December (see History). Expect
 breaking changes, open proof obligations (the
 [trust ledger](design/trust-boundary.md) lists them), and known defects
 written down rather than fixed. Audio is the first application; nothing in
@@ -70,15 +70,16 @@ the compiler is specific to audio.
 
 ## History
 
-Tropical began in 2021 as egress, a small C++ audio synthesis engine
-written in grad school. Since then it has been rebuilt several times: Python bindings over the C++ engine, then a TypeScript
-compiler that took over most of what the C++ did, then a port to Lean, which
-landed around the same time per-sample state was removed from the language.
-Most of the work since has gone into modal synthesis in closed form, proofs
-about the compiler, a Metal backend, and most recently
-splines. In December the strict closed-form-only rule gave way to the
-current [thesis](design/architecture.md#the-thesis): live knob writes need a
-little state, and it is kept in named parameter slots.
+Tropical began in 2021 as egress, a small C++ audio synthesis engine written
+in grad school. Since then it has been rebuilt several times: Python
+bindings over the C++ engine, then a TypeScript compiler that took over most
+of what the C++ did, then a port to Lean, which landed around the same time
+per-sample state was removed from the language. Most of the work since has
+gone into modal synthesis in closed form, proofs about the compiler, a Metal
+backend, and most recently splines. In December the strict closed-form-only
+rule gave way to the current [thesis](design/architecture.md#the-thesis):
+live knob writes need a little state, and it is kept in named parameter
+slots.
 
 ## How it's built
 
